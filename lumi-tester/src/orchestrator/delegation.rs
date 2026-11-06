@@ -333,6 +333,22 @@ pub fn validate_delegation(
         }
     }
 
+    if response.status == "passed"
+        && matches!(response.phase.as_str(), "list" | "run")
+        && !plan.evidence.logs.files.is_empty()
+        && !response
+            .listed_commands
+            .iter()
+            .any(|command| command.name == "hcGetLog")
+    {
+        error(
+            &mut report,
+            "log_collection_command_missing",
+            "/listedCommands",
+            "a plan with requested log evidence requires hcGetLog in the delegated flow",
+        );
+    }
+
     let known_targets = plan
         .targets
         .iter()

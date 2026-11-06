@@ -238,7 +238,21 @@ evidence:
   events: true
   snapshot: true
   label: real_e2e
+  logs:
+    required: false
+    files:
+      - name: service-manager
+        path: /tmp/log/service-manager.log
 ```
+
+`evidence.logs` records the requested named remote paths in the plan. The
+orchestrator does not generate or inject a log command; the delegated HC YAML
+flow must contain a matching `hcGetLog` command. Passed `list` and `run`
+handoffs are checked for command presence only; the orchestrator does not
+compare file names, paths, or the `optional` setting with the plan. Optional
+log read failures remain warnings and do not change the control verdict. Map
+`required: false` to `optional: true` in the command, and `required: true` to
+`optional: false`.
 
 ### 2.6 Semantics kết quả
 

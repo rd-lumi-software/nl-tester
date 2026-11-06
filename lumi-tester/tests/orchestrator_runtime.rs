@@ -160,6 +160,41 @@ evidence:
     .unwrap()
 }
 
+#[test]
+fn delegated_log_evidence_requires_hc_get_log_in_passed_list_and_run_responses() {
+    let mut plan = plan();
+    plan.evidence.logs.files.push(
+        lumi_tester::orchestrator::plan::PlanLogFile {
+            name: "service-manager".into(),
+            path: "/tmp/log/service-manager.log".into(),
+        },
+    );
+    let response = |phase: &str, command_name: &str| {
+        serde_json::from_value(serde_json::json!({
+            "schemaVersion": "1",
+            "planId": "plan-001",
+            "phase": phase,
+            "status": "passed",
+            "runtimeStatus": "completed",
+            "validation": {"valid": true, "exitCode": 0},
+            "listedCommands": [{"index": 0, "name": command_name}],
+            "evidenceTier": "real_e2e"
+        }))
+        .unwrap()
+    };
+
+    let missing = validate_delegation(&plan, &response("list", "hcHealth"), Path::new("."));
+    assert!(missing.errors.iter().any(|issue| {
+        issue.code == "log_collection_command_missing"
+            && issue.path == "/listedCommands"
+    }));
+
+    let present = validate_delegation(&plan, &response("run", "hcGetLog"), Path::new("."));
+    assert!(!present.errors.iter().any(|issue| {
+        issue.code == "log_collection_command_missing"
+    }));
+}
+
 fn response(status: &str, entity: &str, target_status: &str) -> DelegationResponse {
     serde_json::from_value(serde_json::json!({
         "schemaVersion": "1",

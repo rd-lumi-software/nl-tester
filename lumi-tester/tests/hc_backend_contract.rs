@@ -3,6 +3,7 @@ use lumi_tester::hc::{
     HcBackendResult, HcCapability, HcCommand, HcEntity, HcEvidence, HcEvidenceTier,
     HcExecutionScope, HcObservation, HcProtocolBackend, HcState, HcStateUpdate, HcStatus,
 };
+use lumi_tester::hc::backends::v3::V3HcProtocolBackend;
 use lumi_tester::runner::context::TestContext;
 use serde_json::json;
 use std::fs;
@@ -63,7 +64,7 @@ fn generic_hc_profile_loader_extracts_identity_without_transport_validation() {
 }
 
 #[test]
-fn protocol_neutral_commands_preserve_all_eight_exact_shapes() {
+fn protocol_neutral_commands_preserve_all_nine_exact_shapes() {
     let indexed = HcStateUpdate::Indexed {
         idx: u64::MAX,
         value: json!(true),
@@ -96,6 +97,13 @@ fn protocol_neutral_commands_preserve_all_eight_exact_shapes() {
         },
         HcCommand::RealtimeSnapshot {
             entity: "entity-42".to_string(),
+        },
+        HcCommand::GetLog {
+            files: vec![lumi_tester::hc::HcLogFile {
+                name: "service-manager".into(),
+                path: "/tmp/log/service-manager.log".into(),
+            }],
+            optional: true,
         },
     ];
 
@@ -132,6 +140,33 @@ fn protocol_neutral_commands_preserve_all_eight_exact_shapes() {
     assert_eq!(commands[5].display_name(), "wsSubscribe");
     assert_eq!(commands[6].display_name(), "wsExpect");
     assert_eq!(commands[7].display_name(), "wsSnapshot");
+    assert!(matches!(
+        &commands[8],
+        HcCommand::GetLog { files, optional: true }
+            if files.len() == 1
+                && files[0].name == "service-manager"
+                && files[0].path == "/tmp/log/service-manager.log"
+    ));
+    assert_eq!(commands[8].display_name(), "hcGetLog");
+}
+
+#[test]
+fn v3_backend_maps_hc_get_log_without_a_remote_shell_operation() {
+    let command = HcCommand::GetLog {
+        files: vec![lumi_tester::hc::HcLogFile {
+            name: "service-manager".into(),
+            path: "/tmp/log/service-manager.log".into(),
+        }],
+        optional: true,
+    };
+    let mapped = V3HcProtocolBackend::map_command(&command).unwrap();
+    let lumi_tester::hc::backends::v3::runtime::types::V3Command::HcGetLog(params) = mapped else {
+        panic!("hcGetLog must map to the restricted V3 log-read command");
+    };
+    assert!(params.optional);
+    assert_eq!(params.files.len(), 1);
+    assert_eq!(params.files[0].name, "service-manager");
+    assert_eq!(params.files[0].path, "/tmp/log/service-manager.log");
 }
 
 #[test]

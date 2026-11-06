@@ -8,7 +8,7 @@ pub mod profile;
 mod result;
 
 pub use backend::{HcBackendConfig, HcExecutionScope, HcProtocolBackend};
-pub use command::{HcCommand, HcStateUpdate};
+pub use command::{HcCommand, HcLogFile, HcStateUpdate};
 pub use factory::{
     HcBackendConstructor, HcBackendDescriptor, HcBackendFactory, HcBackendFactoryError,
     HcBackendRegistry, V3_IMPLEMENTATION_ID, V3_PACK_VERSION, V3_PROTOCOL_PACK_ID,

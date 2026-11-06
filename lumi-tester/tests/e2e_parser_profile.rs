@@ -196,6 +196,137 @@ fn parses_valid_lumi_hc_flow_with_stable_commands_and_requirements() {
 }
 
 #[test]
+fn parses_hc_get_log_with_multiple_named_paths_and_optional_policy() {
+    let yaml = r#"
+platform: lumi_hc
+profile: hc.yaml
+---
+- hcGetLog:
+    files:
+      - name: service-manager
+        path: /tmp/log/service-manager.log
+      - name: application
+        path: /var/log/application.log
+    optional: true
+"#;
+    let flow = parse_yaml_content(yaml, Path::new("hc-logs.yaml")).unwrap();
+    assert_eq!(flow.commands.len(), 1);
+    assert_eq!(flow.commands[0].display_name(), "hcGetLog");
+    let parsed = format!("{:?}", flow.commands[0]);
+    assert!(parsed.contains("service-manager"));
+    assert!(parsed.contains("/tmp/log/service-manager.log"));
+    assert!(parsed.contains("application"));
+    assert!(parsed.contains("optional: true"));
+}
+
+#[test]
+fn rejects_unsafe_hc_get_log_names_and_paths() {
+    for (label, files) in [
+        ("empty name", "      - name: \"\"\n        path: /tmp/a.log\n"),
+        (
+            "duplicate name",
+            "      - { name: service-manager, path: /tmp/a.log }\n      - { name: service-manager, path: /tmp/b.log }\n",
+        ),
+        ("relative path", "      - name: app\n        path: tmp/a.log\n"),
+        ("traversal path", "      - name: app\n        path: /tmp/../etc/passwd\n"),
+    ] {
+        let yaml = format!(
+            "platform: lumi_hc\nprofile: hc.yaml\n---\n- hcGetLog:\n    files:\n{files}    optional: true\n"
+        );
+        let error = parse_yaml_content(&yaml, Path::new("hc-logs.yaml"))
+            .expect_err(&format!("{label} must be rejected"));
+        assert!(
+            error.to_string().contains("name") || error.to_string().contains("path"),
+            "{label} should fail validation, got: {error}"
+        );
+    }
+}
+
+#[test]
+fn requires_ssh_profile_configuration_for_hc_get_log() {
+    let dir = temp_flow_dir("hc-get-log-profile-required");
+    fs::write(dir.join("hc.yaml"), VALID_PROFILE).unwrap();
+    let yaml = "platform: lumi_hc\nprofile: hc.yaml\n---\n- hcGetLog:\n    files:\n      - { name: service-manager, path: /tmp/log/service-manager.log }\n    optional: true\n";
+    let flow_path = dir.join("logs.yaml");
+    let flow = parse_yaml_content(yaml, &flow_path).unwrap();
+
+    let error = validate_flow(&flow_path, &flow).unwrap_err();
+    assert_eq!(error.code(), "missing_profile_field");
+    assert!(error.to_string().contains("ssh."));
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn ssh_profile_stores_environment_references_and_read_limits_without_secret_contents() {
+    let dir = temp_flow_dir("hc-get-log-profile");
+    let profile = format!(
+        "{}\nssh:\n  hostEnv: LUMI_HC_SSH_HOST\n  portEnv: LUMI_HC_SSH_PORT\n  usernameEnv: LUMI_HC_SSH_USERNAME\n  privateKeyPathEnv: LUMI_HC_SSH_PRIVATE_KEY_PATH\n  passphraseFilePathEnv: LUMI_HC_SSH_PASSPHRASE_FILE_PATH\n  knownHostsPathEnv: LUMI_HC_SSH_KNOWN_HOSTS_PATH\n  timeoutMs: 10000\n  maxLogBytes: 1048576\n",
+        VALID_PROFILE
+    );
+    fs::write(dir.join("hc.yaml"), profile).unwrap();
+    let flow_path = dir.join("logs.yaml");
+    let flow = parse_yaml_content(
+        "platform: lumi_hc\nprofile: hc.yaml\n---\n- hcGetLog:\n    files:\n      - { name: service-manager, path: /tmp/log/service-manager.log }\n    optional: true\n",
+        &flow_path,
+    )
+    .unwrap();
+
+    let metadata = validate_flow(&flow_path, &flow).unwrap();
+    let loaded = load_profile(&flow_path, &metadata.profile_ref).unwrap();
+    let serialized = serde_yaml::to_string(&loaded.profile).unwrap();
+    assert!(serialized.contains("LUMI_HC_SSH_PRIVATE_KEY_PATH"));
+    assert!(serialized.contains("LUMI_HC_SSH_PASSPHRASE_FILE_PATH"));
+    assert!(serialized.contains("1048576"));
+    assert!(!serialized.contains("PRIVATE KEY CONTENT"));
+    assert!(!serialized.contains("PASSPHRASE CONTENT"));
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn rejects_each_missing_required_ssh_profile_setting_for_hc_get_log() {
+    let ssh_profile = format!(
+        "{}\nssh:\n  hostEnv: LUMI_HC_SSH_HOST\n  portEnv: LUMI_HC_SSH_PORT\n  usernameEnv: LUMI_HC_SSH_USERNAME\n  privateKeyPathEnv: LUMI_HC_SSH_PRIVATE_KEY_PATH\n  passphraseFilePathEnv: LUMI_HC_SSH_PASSPHRASE_FILE_PATH\n  knownHostsPathEnv: LUMI_HC_SSH_KNOWN_HOSTS_PATH\n  timeoutMs: 10000\n  maxLogBytes: 1048576\n",
+        VALID_PROFILE
+    );
+    let cases = [
+        ("hostEnv: LUMI_HC_SSH_HOST", "ssh.hostEnv"),
+        ("portEnv: LUMI_HC_SSH_PORT", "ssh.portEnv"),
+        ("usernameEnv: LUMI_HC_SSH_USERNAME", "ssh.usernameEnv"),
+        (
+            "privateKeyPathEnv: LUMI_HC_SSH_PRIVATE_KEY_PATH",
+            "ssh.privateKeyPathEnv",
+        ),
+        (
+            "passphraseFilePathEnv: LUMI_HC_SSH_PASSPHRASE_FILE_PATH",
+            "ssh.passphraseFilePathEnv",
+        ),
+        (
+            "knownHostsPathEnv: LUMI_HC_SSH_KNOWN_HOSTS_PATH",
+            "ssh.knownHostsPathEnv",
+        ),
+        ("timeoutMs: 10000", "ssh.timeoutMs"),
+        ("maxLogBytes: 1048576", "ssh.maxLogBytes"),
+    ];
+
+    for (line, field) in cases {
+        let dir = temp_flow_dir("hc-get-log-profile-setting");
+        fs::write(dir.join("hc.yaml"), ssh_profile.replace(line, "")).unwrap();
+        let flow_path = dir.join("logs.yaml");
+        let flow = parse_yaml_content(
+            "platform: lumi_hc\nprofile: hc.yaml\n---\n- hcGetLog:\n    files:\n      - { name: service-manager, path: /tmp/log/service-manager.log }\n    optional: true\n",
+            &flow_path,
+        )
+        .unwrap();
+        let error = validate_flow(&flow_path, &flow).unwrap_err();
+        assert_eq!(error.code(), "missing_profile_field", "{field}: {error}");
+        assert!(error.to_string().contains(field), "{field}: {error}");
+        let _ = fs::remove_dir_all(dir);
+    }
+}
+
+#[test]
 fn rejects_missing_profile_without_fallback_to_checkout_path() {
     let dir = temp_flow_dir("missing-profile");
     let flow_path = dir.join("device-control.yaml");

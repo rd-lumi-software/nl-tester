@@ -17,6 +17,7 @@ from pathlib import Path, PurePosixPath
 ROOT = Path(__file__).resolve().parents[2]
 ROOT_README_MD = ROOT / "README.md"
 YAML_RS = ROOT / "lumi-tester" / "src" / "parser" / "yaml.rs"
+V3_TYPES_RS = ROOT / "lumi-tester" / "src" / "hc" / "backends" / "v3" / "runtime" / "types.rs"
 COMMANDS_CSV = (
     ROOT
     / "lumi-tester"
@@ -88,6 +89,12 @@ def parser_commands() -> set[str]:
         if not match:
             continue
         commands.update(re.findall(r'"([^"]+)"', match.group(1)))
+    if re.search(
+        r'^\s*"hcGetLog"\s*=>\s*Some\(V3Command::HcGetLog\b',
+        V3_TYPES_RS.read_text(encoding="utf-8"),
+        flags=re.MULTILINE,
+    ):
+        commands.add("hcGetLog")
     return commands
 
 

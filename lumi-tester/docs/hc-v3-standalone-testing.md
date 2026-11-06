@@ -302,6 +302,70 @@ Một control pass hợp lệ phải có đủ action, readback, assertion và e
 HTTP response thành công nhưng state readback không khớp sẽ không được coi là
 pass.
 
+## Optional log collection with `hcGetLog`
+
+`hcGetLog` reads only the named absolute remote paths over SFTP. It does not run
+remote shell commands. Names must be unique and use ASCII letters, digits,
+hyphens, or underscores. Paths containing a `..` segment are rejected.
+
+```yaml
+- hcGetLog:
+    files:
+      - name: service-manager
+        path: /tmp/log/service-manager.log
+      - name: worker
+        path: /var/log/worker.log
+    optional: true
+```
+
+With `optional: true`, one failed read is recorded as a warning and later files
+are still attempted. It does not change the device-control verdict. With
+`optional: false` (the default), any failed file makes the log operation fail.
+Successful files are bounded by `ssh.maxLogBytes`, redacted before writing, and
+stored under `<evidence.root>/logs/`. Results contain each file's status, byte
+count, SHA-256, truncation flag, and artifact path, never its log contents.
+
+Keep SSH configuration in the local profile as environment-variable names.
+Environment variable values provide the host, username, port, and local file
+paths; private-key and passphrase contents stay in their local files. The
+known-hosts file must already trust the host and port.
+
+```yaml
+ssh:
+  hostEnv: LUMI_HC_SSH_HOST
+  portEnv: LUMI_HC_SSH_PORT
+  usernameEnv: LUMI_HC_SSH_USERNAME
+  privateKeyPathEnv: LUMI_HC_SSH_PRIVATE_KEY_PATH
+  passphraseFilePathEnv: LUMI_HC_SSH_PASSPHRASE_FILE_PATH
+  knownHostsPathEnv: LUMI_HC_SSH_KNOWN_HOSTS_PATH
+  timeoutMs: 10000
+  maxLogBytes: 1048576
+evidence:
+  redactTextSecretsEnv: [LUMI_HC_LOG_REDACT_SECRET]
+```
+
+An orchestration plan can record the same request under `evidence.logs`:
+
+```yaml
+evidence:
+  logs:
+    required: false
+    files:
+      - name: service-manager
+        path: /tmp/log/service-manager.log
+```
+
+The plan is a handoff contract: `required: false` maps to `optional: true` on
+`hcGetLog`, and `required: true` maps to `optional: false`. Plan validation does
+not insert commands into YAML flows. Add a matching `hcGetLog` command to the
+delegated flow. A passed `list` or `run` delegation response is rejected when
+the plan requests logs but the flow's listed commands omit `hcGetLog`; this
+check verifies command presence only, not file names, paths, or the `optional`
+setting. `timeoutMs` applies to each TCP connect attempt and blocking socket/SSH
+I/O operation; it is not a total retrieval deadline. System DNS lookup is not
+bounded by it, and handshake, authentication, SFTP setup, and multiple reads
+can each consume separate timeout intervals.
+
 ## 8. Debug khi lỗi
 
 Không đếm command index bằng tay; dùng `list --json`. Sau đó chạy lại command

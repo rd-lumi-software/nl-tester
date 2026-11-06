@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 use types::{
     V3Capability, V3Command, V3EntityParams, V3ExpectParams, V3IndexedValue, V3StateParams,
-    V3SubscribeParams,
+    V3SubscribeParams, V3GetLogParams, V3LogFile,
 };
 
 /// The protocol-neutral V3 backend backed by the existing V3 runtime.
@@ -69,6 +69,16 @@ impl V3HcProtocolBackend {
             }
             HcCommand::RealtimeSnapshot { entity } => Ok(V3Command::WsSnapshot(V3EntityParams {
                 entity: entity.clone(),
+            })),
+            HcCommand::GetLog { files, optional } => Ok(V3Command::HcGetLog(V3GetLogParams {
+                files: files
+                    .iter()
+                    .map(|file| V3LogFile {
+                        name: file.name.clone(),
+                        path: file.path.clone(),
+                    })
+                    .collect(),
+                optional: *optional,
             })),
         }
     }
@@ -271,7 +281,7 @@ fn observation_for(command: &HcCommand, normalized: Option<&Value>) -> Option<Hc
         | HcCommand::WaitState { entity, .. }
         | HcCommand::RealtimeExpect { entity, .. }
         | HcCommand::RealtimeSnapshot { entity } => state_observation(entity, normalized),
-        HcCommand::Health | HcCommand::RealtimeSubscribe { .. } => None,
+        HcCommand::Health | HcCommand::RealtimeSubscribe { .. } | HcCommand::GetLog { .. } => None,
     }
 }
 

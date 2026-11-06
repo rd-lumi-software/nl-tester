@@ -27,6 +27,15 @@ pub enum HcCommand {
     RealtimeExpect { entity: String, event: Value },
     /// Request a protocol-neutral realtime snapshot for an entity.
     RealtimeSnapshot { entity: String },
+    /// Retrieve named read-only log files from the gateway over SFTP.
+    GetLog { files: Vec<HcLogFile>, optional: bool },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HcLogFile {
+    pub name: String,
+    pub path: String,
 }
 
 impl HcCommand {
@@ -41,6 +50,7 @@ impl HcCommand {
             Self::RealtimeSubscribe { .. } => "wsSubscribe",
             Self::RealtimeExpect { .. } => "wsExpect",
             Self::RealtimeSnapshot { .. } => "wsSnapshot",
+            Self::GetLog { .. } => "hcGetLog",
         }
     }
 

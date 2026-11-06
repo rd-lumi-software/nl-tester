@@ -79,6 +79,70 @@ fn valid_real_hc_plan_is_ready_for_run() {
 }
 
 #[test]
+fn accepts_multiple_optional_named_log_evidence_entries() {
+    let yaml = valid_plan().replace(
+        "  label: real_e2e",
+        "  label: real_e2e\n  logs:\n    required: false\n    files:\n      - { name: service-manager, path: /tmp/log/service-manager.log }\n      - { name: application, path: /var/log/application.log }",
+    );
+    let report = validate_plan_yaml(&yaml, false, Path::new("."));
+    assert!(report.valid, "{report:#?}");
+    let serialized = serde_yaml::to_value(report.plan.as_ref().unwrap()).unwrap();
+    let logs = &serialized["evidence"]["logs"];
+    assert_eq!(logs["required"].as_bool(), Some(false));
+    let files = logs["files"].as_sequence().unwrap();
+    assert_eq!(files.len(), 2);
+    assert_eq!(files[0]["name"].as_str(), Some("service-manager"));
+    assert_eq!(
+        files[0]["path"].as_str(),
+        Some("/tmp/log/service-manager.log")
+    );
+}
+
+#[test]
+fn optional_log_evidence_defaults_to_empty_and_not_required() {
+    let yaml = valid_plan().replace(
+        "  label: real_e2e\n",
+        "  label: real_e2e\n  logs: {}\n",
+    );
+    let report = validate_plan_yaml(&yaml, false, Path::new("."));
+    assert!(report.valid, "{report:#?}");
+    let serialized = serde_yaml::to_value(report.plan.as_ref().unwrap()).unwrap();
+    let logs = &serialized["evidence"]["logs"];
+    assert_eq!(logs["required"].as_bool(), Some(false));
+    assert!(logs["files"].as_sequence().unwrap().is_empty());
+}
+
+#[test]
+fn rejects_unsafe_log_evidence_names_and_paths() {
+    for (label, files) in [
+        (
+            "empty name",
+            "      - { name: \"\", path: /tmp/a.log }",
+        ),
+        (
+            "duplicate name",
+            "      - { name: app, path: /tmp/a.log }\n      - { name: app, path: /tmp/b.log }",
+        ),
+        (
+            "relative path",
+            "      - { name: app, path: tmp/a.log }",
+        ),
+        (
+            "traversal path",
+            "      - { name: app, path: /tmp/../etc/passwd }",
+        ),
+    ] {
+        let yaml = valid_plan().replace(
+            "  label: real_e2e",
+            &format!("  label: real_e2e\n  logs:\n    files:\n{files}"),
+        );
+        let report = validate_plan_yaml(&yaml, false, Path::new("."));
+        assert!(!report.valid, "{label} must be rejected: {report:#?}");
+        assert!(report.errors.iter().any(|issue| issue.path.contains("evidence/logs")));
+    }
+}
+
+#[test]
 fn repeat_above_limit_is_rejected_with_machine_path() {
     let yaml = valid_plan().replace("repeat: 1", "repeat: 3");
     let report = validate_plan_yaml(&yaml, true, Path::new("."));

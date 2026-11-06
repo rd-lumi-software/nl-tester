@@ -9,6 +9,7 @@ use thiserror::Error;
 
 const RAW_OUTPUT_DIRECTORY: &str = "raw";
 const NORMALIZED_OUTPUT_DIRECTORY: &str = "normalized";
+const LOG_OUTPUT_DIRECTORY: &str = "logs";
 
 #[derive(Debug, Error)]
 pub enum EvidenceBoundaryError {
@@ -261,6 +262,13 @@ impl EvidenceWriter {
         relative_path: impl AsRef<Path>,
     ) -> Result<File, EvidenceBoundaryError> {
         self.create_output_file(NORMALIZED_OUTPUT_DIRECTORY, relative_path.as_ref())
+    }
+
+    pub fn create_log_file(
+        &self,
+        relative_path: impl AsRef<Path>,
+    ) -> Result<File, EvidenceBoundaryError> {
+        self.create_output_file(LOG_OUTPUT_DIRECTORY, relative_path.as_ref())
     }
 
     #[cfg(windows)]

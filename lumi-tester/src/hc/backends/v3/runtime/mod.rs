@@ -3,6 +3,7 @@ pub mod canonical;
 pub mod http;
 pub mod profile;
 pub mod result;
+pub mod ssh;
 pub mod types;
 pub mod websocket;
 
@@ -16,9 +17,11 @@ use evidence::{EvidenceConfig, EvidenceRecord};
 use http::{HcHttpAdapter, HcHttpError, ReqwestHttpTransport};
 use result::{readback_matches, V3Category, V3Result, V3Status, EvidenceTier, RequestedChange};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use ssh::{LogFileReader, RestrictedLogReader, Ssh2SftpTransport};
 use std::io::Write;
 use std::time::Duration;
-use types::{V3ExpectParams, V3StateParams};
+use types::{V3ExpectParams, V3StateParams, V3GetLogParams};
 use websocket::{HcWsAdapter, HcWsError, RealWsTransport};
 
 /// The V3 HTTP/WebSocket runtime used by the HC backend.
@@ -27,6 +30,9 @@ pub struct V3Runtime {
     websocket: Option<HcWsAdapter<RealWsTransport>>,
     entities: Vec<CanonicalEntity>,
     evidence_writer: EvidenceWriter,
+    log_reader: Option<Box<dyn LogFileReader>>,
+    log_max_bytes: Option<u64>,
+    redact_text_secrets_env: Vec<String>,
     sequence: u64,
 }
 
@@ -36,6 +42,26 @@ impl V3Runtime {
         base_url: String,
         websocket_url: Option<String>,
         timeout: Duration,
+    ) -> AnyResult<Self> {
+        let log_reader = loaded
+            .profile
+            .ssh
+            .as_ref()
+            .map(|config| {
+                RestrictedLogReader::new(config.clone(), Ssh2SftpTransport)
+                    .map(|reader| Box::new(reader) as Box<dyn LogFileReader>)
+                    .map_err(|error| anyhow::anyhow!(error.to_string()))
+            })
+            .transpose()?;
+        Self::new_with_log_reader(loaded, base_url, websocket_url, timeout, log_reader)
+    }
+
+    pub fn new_with_log_reader(
+        loaded: &profile::LoadedV3Profile,
+        base_url: String,
+        websocket_url: Option<String>,
+        timeout: Duration,
+        log_reader: Option<Box<dyn LogFileReader>>,
     ) -> AnyResult<Self> {
         if loaded.profile.retry.control_max_attempts != 0 {
             anyhow::bail!(
@@ -71,6 +97,9 @@ impl V3Runtime {
             websocket,
             entities: Vec::new(),
             evidence_writer: loaded.open_evidence_writer()?,
+            log_reader,
+            log_max_bytes: loaded.profile.ssh.as_ref().map(|ssh| ssh.max_log_bytes),
+            redact_text_secrets_env: loaded.profile.evidence.redact_text_secrets_env.clone(),
             sequence: 0,
         })
     }
@@ -85,6 +114,7 @@ impl V3Runtime {
             V3Command::WsSubscribe(params) => self.subscribe(params).await,
             V3Command::WsExpect(params) => self.expect(params).await,
             V3Command::WsSnapshot(params) => self.snapshot(params).await,
+            V3Command::HcGetLog(params) => self.get_log(params),
         };
         match result {
             Ok(result) => {
@@ -279,6 +309,140 @@ impl V3Runtime {
         ))
     }
 
+    fn get_log(&mut self, params: &V3GetLogParams) -> std::result::Result<V3Result, V3Result> {
+        let Some(reader) = self.log_reader.as_ref() else {
+            return Err(V3Result::error(
+                V3Category::LogEvidenceError,
+                "SSH log reader is not configured",
+                EvidenceTier::RealE2e,
+            ));
+        };
+        let max_bytes = self.log_max_bytes.ok_or_else(|| {
+            V3Result::error(
+                V3Category::LogEvidenceError,
+                "SSH log byte limit is not configured",
+                EvidenceTier::RealE2e,
+            )
+        })?;
+        let mut secrets = self
+            .redact_text_secrets_env
+            .iter()
+            .filter_map(|name| std::env::var(name).ok())
+            .filter(|secret| !secret.is_empty())
+            .collect::<Vec<_>>();
+        secrets.extend(
+            reader
+                .text_secrets()
+                .into_iter()
+                .filter(|secret| !secret.is_empty()),
+        );
+        secrets.sort_by_key(|secret| std::cmp::Reverse(secret.len()));
+        secrets.dedup();
+
+        let artifact_sequence = self.sequence.saturating_add(1);
+        let mut file_results = Vec::with_capacity(params.files.len());
+        let mut failures = 0usize;
+        for file in &params.files {
+            match reader.read_log(&file.path, max_bytes) {
+                Ok(data) => {
+                    let (bytes, redacted, truncated) =
+                        redact_and_bound(&data.bytes, &secrets, max_bytes, data.truncated);
+                    let filename = format!("e2e-{artifact_sequence:04}-{}.log", file.name);
+                    let artifact_path = format!("logs/{filename}");
+                    let write_result = self
+                        .evidence_writer
+                        .create_log_file(&filename)
+                        .and_then(|mut output| output.write_all(&bytes).map_err(Into::into));
+                    match write_result {
+                        Ok(()) => {
+                            let digest = Sha256::digest(&bytes);
+                            let hash = digest
+                                .iter()
+                                .map(|byte| format!("{byte:02x}"))
+                                .collect::<String>();
+                            file_results.push(serde_json::json!({
+                                "name": file.name,
+                                "path": file.path,
+                                "status": "collected",
+                                "bytes": bytes.len(),
+                                "sha256": hash,
+                                "truncated": truncated,
+                                "redacted": redacted,
+                                "artifactPath": artifact_path,
+                            }));
+                        }
+                        Err(_) => {
+                            failures += 1;
+                            file_results
+                                .push(log_failure(file, "log artifact could not be written"));
+                        }
+                    }
+                }
+                Err(error) => {
+                    failures += 1;
+                    file_results.push(log_failure(file, &error.to_string()));
+                }
+            }
+        }
+
+        let normalized = serde_json::json!({
+            "files": file_results,
+            "optional": params.optional,
+            "warningCount": if params.optional { failures } else { 0 },
+        });
+        let evidence_payload = normalized.to_string();
+        let evidence = vec![EvidenceRecord {
+            kind: "log_collection_metadata".into(),
+            bytes: evidence_payload.len(),
+            payload: evidence_payload,
+            redacted: false,
+            truncated: false,
+        }];
+        let action = serde_json::json!({
+            "operation": "get_log",
+            "files": params.files.iter().map(|file| &file.name).collect::<Vec<_>>(),
+        });
+        let assertion = serde_json::json!({
+            "allFilesCollected": failures == 0,
+            "warningCount": if params.optional { failures } else { 0 },
+        });
+
+        if failures > 0 && !params.optional {
+            return Ok(V3Result {
+                status: V3Status::Failed,
+                category: V3Category::LogEvidenceError,
+                message: format!("required log collection failed for {failures} file(s)"),
+                retry_count: 0,
+                evidence_tier: EvidenceTier::RealE2e,
+                action: Some(action),
+                readback: Some(normalized.clone()),
+                assertion: Some(assertion),
+                evidence,
+                normalized: Some(normalized),
+            });
+        }
+
+        let category = if failures > 0 {
+            V3Category::LogEvidenceWarning
+        } else {
+            V3Category::LogEvidence
+        };
+        let mut result = V3Result::passed(
+            category,
+            EvidenceTier::RealE2e,
+            action,
+            normalized.clone(),
+            assertion,
+            evidence,
+            Some(normalized),
+        );
+        if failures > 0 {
+            result.message =
+                format!("optional log collection completed with warnings for {failures} file(s)");
+        }
+        Ok(result)
+    }
+
     fn pass(
         &self,
         category: V3Category,
@@ -314,6 +478,125 @@ impl V3Runtime {
         normalized_file.write_all(&normalized)?;
         Ok(())
     }
+}
+
+fn log_failure(file: &types::V3LogFile, message: &str) -> Value {
+    serde_json::json!({
+        "name": file.name,
+        "path": file.path,
+        "status": "failed",
+        "warning": message,
+    })
+}
+
+fn redact_and_bound(
+    raw: &[u8],
+    secrets: &[String],
+    max_bytes: u64,
+    source_truncated: bool,
+) -> (Vec<u8>, bool, bool) {
+    const REDACTION_MARKER: &str = "[REDACTED]";
+
+    let text = String::from_utf8_lossy(raw);
+    let mut ordered_secrets: Vec<&str> = secrets
+        .iter()
+        .map(String::as_str)
+        .filter(|secret| !secret.is_empty())
+        .collect();
+    ordered_secrets.sort_by_key(|secret| std::cmp::Reverse(secret.len()));
+
+    let max = usize::try_from(max_bytes).unwrap_or(usize::MAX);
+    let mut output = String::with_capacity(max.min(text.len()));
+    let mut redacted = false;
+    let mut truncated = source_truncated;
+    let incomplete_suffix_start = if source_truncated {
+        incomplete_secret_suffix_start(&text, &ordered_secrets)
+    } else {
+        text.len()
+    };
+    let mut cursor = 0;
+
+    while cursor < text.len() {
+        let remainder = &text[cursor..];
+        if let Some(secret) = ordered_secrets
+            .iter()
+            .copied()
+            .find(|secret| remainder.starts_with(secret))
+        {
+            if output.len().saturating_add(REDACTION_MARKER.len()) > max {
+                truncated = true;
+                break;
+            }
+            output.push_str(REDACTION_MARKER);
+            redacted = true;
+            cursor += secret.len();
+        } else {
+            if source_truncated && cursor >= incomplete_suffix_start {
+                break;
+            }
+            let character = remainder
+                .chars()
+                .next()
+                .expect("cursor is before the end of the input");
+            if output.len().saturating_add(character.len_utf8()) > max {
+                truncated = true;
+                break;
+            }
+            output.push(character);
+            cursor += character.len_utf8();
+        }
+    }
+
+    (output.into_bytes(), redacted, truncated)
+}
+
+fn incomplete_secret_suffix_start(text: &str, secrets: &[&str]) -> usize {
+    let text_bytes = text.as_bytes();
+    let mut longest_suffix = 0;
+
+    for secret in secrets {
+        let secret_bytes = secret.as_bytes();
+        let pattern_len = secret_bytes.len().min(text.len().saturating_add(1));
+        if pattern_len < 2 {
+            continue;
+        }
+        let pattern = &secret_bytes[..pattern_len];
+        let tail_len = pattern.len() - 1;
+        let tail_start = text_bytes.len().saturating_sub(tail_len);
+        let tail = &text_bytes[tail_start..];
+
+        let mut prefix_lengths = vec![0; pattern.len()];
+        for index in 1..pattern.len() {
+            let mut matched = prefix_lengths[index - 1];
+            while matched > 0 && pattern[index] != pattern[matched] {
+                matched = prefix_lengths[matched - 1];
+            }
+            if pattern[index] == pattern[matched] {
+                matched += 1;
+            }
+            prefix_lengths[index] = matched;
+        }
+
+        let mut matched = 0;
+        for byte in tail {
+            while matched > 0 && pattern[matched] != *byte {
+                matched = prefix_lengths[matched - 1];
+            }
+            if pattern[matched] == *byte {
+                matched += 1;
+            }
+            if matched == pattern.len() {
+                matched = prefix_lengths[matched - 1];
+            }
+        }
+
+        let suffix_start = text_bytes.len() - matched;
+        if matched > longest_suffix && text.is_char_boundary(suffix_start) {
+            longest_suffix = matched;
+        }
+    }
+
+    text.len() - longest_suffix
 }
 
 fn parse_id(value: &str) -> AnyResult<DecimalId> {
@@ -392,5 +675,200 @@ fn ws_result(error: HcWsError) -> V3Result {
         HcWsError::Malformed(message) => V3Result::error(V3Category::ProtocolError, message, EvidenceTier::RealE2e),
         HcWsError::ReconnectExhausted => V3Result::blocked(V3Category::NotConnected, error.to_string()),
         HcWsError::Transport(message) => V3Result::error(V3Category::HttpError, message, EvidenceTier::RealE2e),
+    }
+}
+
+#[cfg(test)]
+mod log_tests {
+    use super::*;
+    use crate::hc::backends::v3::runtime::ssh::{LogFileData, LogReadError};
+    use crate::hc::backends::v3::runtime::types::{V3GetLogParams, V3LogFile};
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
+
+    const TEST_PROFILE: &str = r#"
+implementation: lumi_iot_v3_home_controller
+protocolPack: lumi_iot_v3_home_controller
+protocolVersion: "0.2.0"
+packVersion: "0.1.0"
+target: { chip: unknown, firmware: unknown }
+endpoint: { baseUrl: "http://127.0.0.1:1" }
+auth: { mode: none }
+capabilities: [health, device_discovery, device_state, device_control]
+evidence:
+  root: ./output
+  maxRawBytes: 65536
+  maxWebSocketFrames: 20
+  redactFields: [dev_key, nwk_key, app_key, authorization, cookie, token]
+ssh:
+  hostEnv: TEST_HC_HOST
+  portEnv: TEST_HC_PORT
+  usernameEnv: TEST_HC_USERNAME
+  privateKeyPathEnv: TEST_HC_PRIVATE_KEY_PATH
+  passphraseFilePathEnv: TEST_HC_PASSPHRASE_FILE_PATH
+  knownHostsPathEnv: TEST_HC_KNOWN_HOSTS_PATH
+  timeoutMs: 500
+  maxLogBytes: 1024
+retry:
+  safeHttpMaxAttempts: 1
+  controlMaxAttempts: 0
+  websocketReconnectMaxAttempts: 1
+"#;
+
+    struct FakeLogReader {
+        results: HashMap<String, Result<LogFileData, LogReadError>>,
+        calls: Arc<Mutex<Vec<String>>>,
+        text_secrets: Vec<String>,
+    }
+
+    impl LogFileReader for FakeLogReader {
+        fn read_log(&self, path: &str, _max_bytes: u64) -> Result<LogFileData, LogReadError> {
+            self.calls.lock().unwrap().push(path.to_string());
+            self.results
+                .get(path)
+                .cloned()
+                .unwrap_or(Err(LogReadError::RemoteReadFailed))
+        }
+
+        fn text_secrets(&self) -> Vec<String> {
+            self.text_secrets.clone()
+        }
+    }
+
+    fn test_runtime(
+        results: HashMap<String, Result<LogFileData, LogReadError>>,
+    ) -> (V3Runtime, Arc<Mutex<Vec<String>>>, std::path::PathBuf) {
+        let directory =
+            std::env::temp_dir().join(format!("lumi-v3-get-log-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("flow.yaml"), "").unwrap();
+        std::fs::write(directory.join("hc.yaml"), TEST_PROFILE).unwrap();
+        let loaded = profile::load_profile(&directory.join("flow.yaml"), "hc.yaml").unwrap();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let reader = FakeLogReader {
+            results,
+            calls: calls.clone(),
+            text_secrets: vec!["synthetic-redaction-marker".into()],
+        };
+        let runtime = V3Runtime::new_with_log_reader(
+            &loaded,
+            "http://127.0.0.1:1".into(),
+            None,
+            Duration::from_millis(500),
+            Some(Box::new(reader)),
+        )
+        .unwrap();
+        (runtime, calls, loaded.evidence_root.path().to_path_buf())
+    }
+
+    fn file(name: &str, path: &str) -> V3LogFile {
+        V3LogFile {
+            name: name.into(),
+            path: path.into(),
+        }
+    }
+
+    #[test]
+    fn repeated_short_secrets_are_redacted_without_partial_markers_or_cap_overrun() {
+        let raw = vec![b'x'; 64];
+        let secrets = vec!["x".to_string()];
+
+        let (output, redacted, truncated) = redact_and_bound(&raw, &secrets, 16, false);
+
+        assert!(redacted);
+        assert!(truncated);
+        assert_eq!(output, b"[REDACTED]");
+        assert!(output.len() <= 16);
+    }
+
+    #[test]
+    fn truncated_log_drops_suffix_that_may_begin_a_secret() {
+        let secrets = vec!["passphrase".to_string()];
+
+        let (output, redacted, truncated) =
+            redact_and_bound(b"line pass", &secrets, 64, true);
+
+        assert_eq!(output, b"line ");
+        assert!(!redacted);
+        assert!(truncated);
+    }
+
+    #[tokio::test]
+    async fn optional_file_failure_warns_and_continues_to_later_files() {
+        let mut results = HashMap::new();
+        results.insert(
+            "/tmp/missing.log".into(),
+            Err(LogReadError::RemoteReadFailed),
+        );
+        results.insert(
+            "/tmp/next.log".into(),
+            Ok(LogFileData {
+                bytes: b"line synthetic-redaction-marker".to_vec(),
+                truncated: false,
+            }),
+        );
+        let (mut runtime, calls, evidence_root) = test_runtime(results);
+        let result = runtime
+            .execute(&V3Command::HcGetLog(V3GetLogParams {
+                files: vec![
+                    file("missing", "/tmp/missing.log"),
+                    file("next", "/tmp/next.log"),
+                ],
+                optional: true,
+            }))
+            .await;
+
+        assert_eq!(result.status, V3Status::Passed);
+        assert_eq!(result.category, V3Category::LogEvidenceWarning);
+        assert!(result.message.contains("warnings"));
+        let normalized = result.normalized.unwrap();
+        assert_eq!(normalized["files"][0]["status"], "failed");
+        assert_eq!(normalized["files"][1]["status"], "collected");
+        assert_eq!(normalized["files"][1]["redacted"], true);
+        assert_eq!(
+            calls.lock().unwrap().as_slice(),
+            ["/tmp/missing.log", "/tmp/next.log"]
+        );
+        let artifact = normalized["files"][1]["artifactPath"].as_str().unwrap();
+        let contents = std::fs::read(evidence_root.join(artifact)).unwrap();
+        assert!(String::from_utf8_lossy(&contents).contains("[REDACTED]"));
+        assert!(!String::from_utf8_lossy(&contents).contains("synthetic-redaction-marker"));
+        let _ = std::fs::remove_dir_all(evidence_root.parent().unwrap());
+    }
+
+    #[tokio::test]
+    async fn required_failure_fails_after_preserving_successful_artifacts() {
+        let mut results = HashMap::new();
+        results.insert(
+            "/tmp/first.log".into(),
+            Ok(LogFileData {
+                bytes: b"first log".to_vec(),
+                truncated: false,
+            }),
+        );
+        results.insert(
+            "/tmp/second.log".into(),
+            Err(LogReadError::RemoteReadFailed),
+        );
+        let (mut runtime, calls, evidence_root) = test_runtime(results);
+        let result = runtime
+            .execute(&V3Command::HcGetLog(V3GetLogParams {
+                files: vec![
+                    file("first", "/tmp/first.log"),
+                    file("second", "/tmp/second.log"),
+                ],
+                optional: false,
+            }))
+            .await;
+
+        assert_eq!(result.status, V3Status::Failed);
+        assert_eq!(result.category, V3Category::LogEvidenceError);
+        let normalized = result.normalized.unwrap();
+        assert_eq!(normalized["files"][0]["status"], "collected");
+        assert_eq!(normalized["files"][1]["status"], "failed");
+        assert_eq!(calls.lock().unwrap().len(), 2);
+        let artifact = normalized["files"][0]["artifactPath"].as_str().unwrap();
+        assert!(evidence_root.join(artifact).is_file());
+        let _ = std::fs::remove_dir_all(evidence_root.parent().unwrap());
     }
 }

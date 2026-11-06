@@ -27,6 +27,9 @@ pub enum V3Category {
     EventMismatch,
     AssertionMismatch,
     EvidenceError,
+    LogEvidence,
+    LogEvidenceWarning,
+    LogEvidenceError,
     ControlDispatch,
     ReconnectFallback,
 }

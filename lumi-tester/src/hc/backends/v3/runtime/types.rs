@@ -68,6 +68,20 @@ pub struct V3ExpectParams {
     pub event: Value,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct V3LogFile {
+    pub name: String,
+    pub path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct V3GetLogParams {
+    pub files: Vec<V3LogFile>,
+    pub optional: bool,
+}
+
 /// Semantic operations stay separate from App driver commands.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -80,6 +94,7 @@ pub enum V3Command {
     WsSubscribe(V3SubscribeParams),
     WsExpect(V3ExpectParams),
     WsSnapshot(V3EntityParams),
+    HcGetLog(V3GetLogParams),
 }
 
 impl V3Command {
@@ -93,6 +108,7 @@ impl V3Command {
             Self::WsSubscribe(_) => "wsSubscribe",
             Self::WsExpect(_) => "wsExpect",
             Self::WsSnapshot(_) => "wsSnapshot",
+            Self::HcGetLog(_) => "hcGetLog",
         }
     }
 
@@ -110,6 +126,7 @@ impl V3Command {
             Self::WsSubscribe(_) | Self::WsExpect(_) | Self::WsSnapshot(_) => {
                 vec![V3Capability::RealtimeCellReadback]
             }
+            Self::HcGetLog(_) => Vec::new(),
         }
     }
 }
@@ -176,10 +193,81 @@ pub fn parse_v3_command(name: &str, params: &Value) -> anyhow::Result<Option<V3C
         "wsSubscribe" => Some(V3Command::WsSubscribe(parse_subscribe_params(name, params)?)),
         "wsExpect" => Some(V3Command::WsExpect(parse_expect_params(name, params)?)),
         "wsSnapshot" => Some(V3Command::WsSnapshot(parse_entity_params(name, params)?)),
+        "hcGetLog" => Some(V3Command::HcGetLog(parse_get_log_params(name, params)?)),
         _ => None,
     };
 
     Ok(command)
+}
+
+fn parse_get_log_params(name: &str, params: &Value) -> anyhow::Result<V3GetLogParams> {
+    let map = params_mapping(name, params)?;
+    let values = map
+        .get(Value::String("files".to_string()))
+        .ok_or_else(|| anyhow::anyhow!("V3 HC command '{name}' requires 'files'"))?
+        .as_sequence()
+        .ok_or_else(|| anyhow::anyhow!("V3 HC command '{name}' field 'files' must be a list"))?;
+    if values.is_empty() {
+        anyhow::bail!("V3 HC command '{name}' requires at least one file");
+    }
+
+    let mut files = Vec::with_capacity(values.len());
+    let mut names = std::collections::HashSet::new();
+    for (index, value) in values.iter().enumerate() {
+        let item = value.as_mapping().ok_or_else(|| {
+            anyhow::anyhow!("V3 HC command '{name}' file at index {index} must be a mapping")
+        })?;
+        let file_name = required_string(item, "name", name)?;
+        validate_log_name(&file_name).map_err(|reason| {
+            anyhow::anyhow!(
+                "V3 HC command '{name}' file at index {index} has invalid name: {reason}"
+            )
+        })?;
+        if !names.insert(file_name.to_ascii_lowercase()) {
+            anyhow::bail!("V3 HC command '{name}' file names must be unique");
+        }
+        let path = required_string(item, "path", name)?;
+        validate_remote_log_path(&path).map_err(|reason| {
+            anyhow::anyhow!(
+                "V3 HC command '{name}' file at index {index} has invalid path: {reason}"
+            )
+        })?;
+        files.push(V3LogFile {
+            name: file_name,
+            path,
+        });
+    }
+
+    let optional = match map.get(Value::String("optional".to_string())) {
+        Some(value) => value.as_bool().ok_or_else(|| {
+            anyhow::anyhow!("V3 HC command '{name}' field 'optional' must be a boolean")
+        })?,
+        None => false,
+    };
+    Ok(V3GetLogParams { files, optional })
+}
+
+pub fn validate_log_name(name: &str) -> Result<(), &'static str> {
+    if name.trim().is_empty() || name == "." || name == ".." {
+        return Err("must not be empty or a dot segment");
+    }
+    if !name
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+    {
+        return Err("may contain only ASCII letters, digits, hyphens, and underscores");
+    }
+    Ok(())
+}
+
+pub fn validate_remote_log_path(path: &str) -> Result<(), &'static str> {
+    if !path.starts_with('/') || path.as_bytes().contains(&0) {
+        return Err("must be an absolute remote path");
+    }
+    if path.split('/').any(|segment| segment == "..") {
+        return Err("must not contain '..' path segments");
+    }
+    Ok(())
 }
 
 fn parse_entity_params(name: &str, params: &Value) -> anyhow::Result<V3EntityParams> {

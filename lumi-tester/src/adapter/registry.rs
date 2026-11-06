@@ -518,6 +518,17 @@ fn hc_command_from_v3(
         V3Command::WsSnapshot(params) => HcCommand::RealtimeSnapshot {
             entity: params.entity.clone(),
         },
+        V3Command::HcGetLog(params) => HcCommand::GetLog {
+            files: params
+                .files
+                .iter()
+                .map(|file| crate::hc::HcLogFile {
+                    name: file.name.clone(),
+                    path: file.path.clone(),
+                })
+                .collect(),
+            optional: params.optional,
+        },
     }
 }
 
@@ -653,6 +664,10 @@ fn substitute_hc_command(
         }
         HcCommand::RealtimeSnapshot { entity } => HcCommand::RealtimeSnapshot {
             entity: context.substitute_vars(entity),
+        },
+        HcCommand::GetLog { files, optional } => HcCommand::GetLog {
+            files: files.clone(),
+            optional: *optional,
         },
     })
 }

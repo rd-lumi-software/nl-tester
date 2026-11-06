@@ -1,6 +1,8 @@
 use super::evidence::FlowRootAuthority;
 pub use super::evidence::{EvidenceBoundaryError, EvidenceRoot, EvidenceWriter};
 use super::types::{V3Capability, V3CommandRequirement};
+use super::ssh::MAX_LOG_BYTES;
+use super::types::V3Command;
 use crate::parser::types::{Platform, TestCommand, TestFlow};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -47,6 +49,8 @@ pub enum V3ValidationError {
         expected: String,
         value: String,
     },
+    #[error("profile field '{field}' must name an environment variable")]
+    InvalidProfileReference { field: String },
     #[error("evidence root '{root}' must remain a relative path within the flow directory")]
     InvalidEvidenceRoot { root: String },
     #[error("profile capability '{capability}' is unsupported or deferred in Phase 1")]
@@ -71,6 +75,7 @@ impl V3ValidationError {
             Self::MissingProfileField { .. } => "missing_profile_field",
             Self::UnsupportedProfileValue { .. } => "unsupported_profile_value",
             Self::InvalidEndpoint { .. } => "invalid_endpoint",
+            Self::InvalidProfileReference { .. } => "invalid_profile_reference",
             Self::InvalidEvidenceRoot { .. } => "invalid_evidence_root",
             Self::DeferredCapability { .. } => "deferred_capability",
             Self::MissingCapability { .. } => "missing_capability",
@@ -97,7 +102,23 @@ pub struct V3Profile {
     pub auth: V3Auth,
     pub capabilities: Vec<V3Capability>,
     pub evidence: V3Evidence,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh: Option<V3Ssh>,
     pub retry: V3Retry,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct V3Ssh {
+    pub host_env: String,
+    pub port_env: String,
+    pub username_env: String,
+    pub private_key_path_env: String,
+    pub passphrase_file_path_env: String,
+    pub known_hosts_path_env: String,
+    /// Per-operation TCP/SSH I/O timeout; DNS and total retrieval time are not bounded.
+    pub timeout_ms: u64,
+    pub max_log_bytes: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -127,6 +148,8 @@ pub struct V3Evidence {
     #[serde(rename = "maxWebSocketFrames")]
     pub max_websocket_frames: u64,
     pub redact_fields: Vec<String>,
+    #[serde(default)]
+    pub redact_text_secrets_env: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -170,7 +193,21 @@ struct RawProfile {
     auth: Option<RawAuth>,
     capabilities: Option<Vec<String>>,
     evidence: Option<RawEvidence>,
+    ssh: Option<RawSsh>,
     retry: Option<RawRetry>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawSsh {
+    host_env: Option<String>,
+    port_env: Option<String>,
+    username_env: Option<String>,
+    private_key_path_env: Option<String>,
+    passphrase_file_path_env: Option<String>,
+    known_hosts_path_env: Option<String>,
+    timeout_ms: Option<u64>,
+    max_log_bytes: Option<u64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -193,6 +230,7 @@ struct RawEvidence {
     #[serde(rename = "maxWebSocketFrames", alias = "maxWebsocketFrames")]
     max_websocket_frames: Option<u64>,
     redact_fields: Option<Vec<String>>,
+    redact_text_secrets_env: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -308,6 +346,16 @@ pub fn validate_flow(
                 });
             }
         }
+    }
+
+    if v3_commands
+        .iter()
+        .any(|command| matches!(command, V3Command::HcGetLog(_)))
+        && loaded.profile.ssh.is_none()
+    {
+        return Err(V3ValidationError::MissingProfileField {
+            field: "ssh.hostEnv".to_string(),
+        });
     }
 
     if v3_commands.iter().any(|command| {
@@ -513,6 +561,18 @@ fn build_profile(raw: RawProfile) -> Result<V3Profile, V3ValidationError> {
                         .redact_fields
                         .ok_or_else(|| missing("evidence.redactFields"))?,
                 )?,
+                redact_text_secrets_env: evidence
+                    .redact_text_secrets_env
+                    .unwrap_or_default()
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, value)| {
+                        required_env_reference(
+                            Some(value),
+                            &format!("evidence.redactTextSecretsEnv[{index}]"),
+                        )
+                    })
+                    .collect::<Result<Vec<_>, _>>()?,
             })
         })?;
 
@@ -533,6 +593,41 @@ fn build_profile(raw: RawProfile) -> Result<V3Profile, V3ValidationError> {
             })
         })?;
 
+    let ssh = raw
+        .ssh
+        .map(|ssh| {
+            let host_env = required_env_reference(ssh.host_env, "ssh.hostEnv")?;
+            let port_env = required_env_reference(ssh.port_env, "ssh.portEnv")?;
+            let username_env = required_env_reference(ssh.username_env, "ssh.usernameEnv")?;
+            let private_key_path_env =
+                required_env_reference(ssh.private_key_path_env, "ssh.privateKeyPathEnv")?;
+            let passphrase_file_path_env =
+                required_env_reference(ssh.passphrase_file_path_env, "ssh.passphraseFilePathEnv")?;
+            let known_hosts_path_env =
+                required_env_reference(ssh.known_hosts_path_env, "ssh.knownHostsPathEnv")?;
+            let timeout_ms = ssh.timeout_ms.ok_or_else(|| missing("ssh.timeoutMs"))?;
+            if timeout_ms == 0 {
+                return Err(missing("ssh.timeoutMs"));
+            }
+            let max_log_bytes = ssh
+                .max_log_bytes
+                .ok_or_else(|| missing("ssh.maxLogBytes"))?;
+            if max_log_bytes == 0 || max_log_bytes > MAX_LOG_BYTES {
+                return Err(missing("ssh.maxLogBytes"));
+            }
+            Ok(V3Ssh {
+                host_env,
+                port_env,
+                username_env,
+                private_key_path_env,
+                passphrase_file_path_env,
+                known_hosts_path_env,
+                timeout_ms,
+                max_log_bytes,
+            })
+        })
+        .transpose()?;
+
     Ok(V3Profile {
         implementation,
         protocol_pack,
@@ -543,8 +638,21 @@ fn build_profile(raw: RawProfile) -> Result<V3Profile, V3ValidationError> {
         auth,
         capabilities,
         evidence,
+        ssh,
         retry,
     })
+}
+
+fn required_env_reference(value: Option<String>, field: &str) -> Result<String, V3ValidationError> {
+    let value = required_value(value, field)?;
+    if !value.bytes().enumerate().all(|(index, byte)| {
+        byte == b'_' || byte.is_ascii_alphabetic() || (index > 0 && byte.is_ascii_digit())
+    }) {
+        return Err(V3ValidationError::InvalidProfileReference {
+            field: field.to_string(),
+        });
+    }
+    Ok(value)
 }
 
 fn required_value(value: Option<String>, field: &str) -> Result<String, V3ValidationError> {

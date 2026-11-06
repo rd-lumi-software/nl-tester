@@ -43,6 +43,30 @@ fn plan_validate_prints_machine_readable_report() {
 }
 
 #[test]
+fn plan_validate_accepts_multiple_optional_log_evidence_entries() {
+    let root = std::env::temp_dir().join(format!("lumi-plan-logs-cli-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    let plan = root.join("plan.yaml");
+    fs::write(
+        &plan,
+        include_str!("fixtures/orchestrator/valid-plan-with-logs.yaml"),
+    )
+    .unwrap();
+    let output = Command::new(binary())
+        .args(["plan", "validate", plan.to_str().unwrap(), "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(value["valid"], true);
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
 fn delegation_validation_and_aggregate_are_offline_cli_operations() {
     let root = std::env::temp_dir().join(format!("lumi-plan-cli-contract-{}", std::process::id()));
     fs::create_dir_all(&root).unwrap();

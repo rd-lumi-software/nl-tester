@@ -13,6 +13,10 @@ use lumi_tester::hc::backends::v3::runtime::result::{
     classify_health, readback_matches, EvidenceTier, RequestedChange, V3Category, V3Result,
     V3Status,
 };
+use lumi_tester::hc::backends::v3::runtime::profile::V3Ssh;
+use lumi_tester::hc::backends::v3::runtime::ssh::{
+    LogFileData, LogFileReader, LogReadError, RestrictedLogReader, SftpTransport,
+};
 use lumi_tester::hc::backends::v3::runtime::types::{
     V3Command, V3EntityParams, V3ExpectParams, V3IndexedValue, V3StateParams, V3SubscribeParams,
 };
@@ -26,6 +30,68 @@ use lumi_tester::hc::{
 };
 use serde_json::{json, Value};
 use std::time::Duration;
+
+struct FakeSftpTransport {
+    calls: std::sync::Arc<std::sync::Mutex<Vec<(String, u64)>>>,
+    contents: Vec<u8>,
+}
+
+impl SftpTransport for FakeSftpTransport {
+    fn read_bounded(
+        &self,
+        _config: &V3Ssh,
+        remote_path: &str,
+        max_bytes: u64,
+    ) -> Result<LogFileData, LogReadError> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push((remote_path.to_string(), max_bytes));
+        let mut bytes = self.contents.clone();
+        let truncated = bytes.len() as u64 > max_bytes;
+        bytes.truncate(max_bytes as usize);
+        Ok(LogFileData { bytes, truncated })
+    }
+}
+
+#[test]
+fn sftp_log_reader_uses_fake_transport_and_rejects_unsafe_remote_paths() {
+    let transport = FakeSftpTransport {
+        calls: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+        contents: b"bounded log".to_vec(),
+    };
+    let calls = transport.calls.clone();
+    let reader = RestrictedLogReader::new(
+        V3Ssh {
+            host_env: "TEST_HC_HOST".into(),
+            port_env: "TEST_HC_PORT".into(),
+            username_env: "TEST_HC_USERNAME".into(),
+            private_key_path_env: "TEST_HC_PRIVATE_KEY_PATH".into(),
+            passphrase_file_path_env: "TEST_HC_PASSPHRASE_FILE_PATH".into(),
+            known_hosts_path_env: "TEST_HC_KNOWN_HOSTS_PATH".into(),
+            timeout_ms: 1000,
+            max_log_bytes: 64,
+        },
+        transport,
+    )
+    .unwrap();
+
+    let result = reader.read_log("/tmp/log/service-manager.log", 64).unwrap();
+    assert_eq!(result.bytes, b"bounded log");
+    assert!(!result.truncated);
+    assert_eq!(
+        reader.read_log("relative.log", 64),
+        Err(LogReadError::InvalidPath)
+    );
+    assert_eq!(
+        reader.read_log("/tmp/../etc/passwd", 64),
+        Err(LogReadError::InvalidPath)
+    );
+    assert_eq!(
+        calls.lock().unwrap().as_slice(),
+        [("/tmp/log/service-manager.log".to_string(), 64)]
+    );
+}
 
 struct NeverAckConnection;
 

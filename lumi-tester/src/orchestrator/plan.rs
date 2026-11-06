@@ -159,6 +159,24 @@ pub struct EvidencePolicy {
     pub label: String,
     #[serde(default)]
     pub redaction: Vec<String>,
+    #[serde(default)]
+    pub logs: LogEvidencePolicy,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct LogEvidencePolicy {
+    #[serde(default)]
+    pub required: bool,
+    #[serde(default)]
+    pub files: Vec<PlanLogFile>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanLogFile {
+    pub name: String,
+    pub path: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -340,6 +358,8 @@ fn validate_plan_into(
             "v1 orchestration currently supports scope hc_only and platform lumi_hc",
         );
     }
+
+    validate_log_evidence(&plan.evidence.logs, report);
     if !matches!(plan.target.mode.as_str(), "real" | "mock") {
         report.error(
             "invalid_target_mode",
@@ -816,6 +836,50 @@ fn validate_plan_into(
             "when restoration is not requested, final state capture is required",
         );
     }
+}
+
+fn validate_log_evidence(logs: &LogEvidencePolicy, report: &mut PlanValidationReport) {
+    let mut names = std::collections::HashSet::new();
+    for (index, file) in logs.files.iter().enumerate() {
+        let name_path = format!("/evidence/logs/files/{index}/name");
+        let path_path = format!("/evidence/logs/files/{index}/path");
+        if !valid_log_name(&file.name) {
+            report.error(
+                "invalid_log_name",
+                &name_path,
+                "log name must use ASCII letters, digits, hyphens, or underscores",
+            );
+        }
+        if !names.insert(file.name.to_ascii_lowercase()) {
+            report.error(
+                "duplicate_log_name",
+                &name_path,
+                "log names must be unique",
+            );
+        }
+        if !valid_remote_log_path(&file.path) {
+            report.error(
+                "invalid_log_path",
+                &path_path,
+                "log path must be absolute and must not contain '..' path segments",
+            );
+        }
+    }
+}
+
+fn valid_log_name(name: &str) -> bool {
+    !name.trim().is_empty()
+        && name != "."
+        && name != ".."
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+}
+
+fn valid_remote_log_path(path: &str) -> bool {
+    path.starts_with('/')
+        && !path.as_bytes().contains(&0)
+        && !path.split('/').any(|segment| segment == "..")
 }
 
 fn map_value<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {

@@ -486,6 +486,7 @@
         "wsSubscribe",
         "wsExpect",
         "wsSnapshot",
+        "hcGetLog",
         "runPython",
         "runScript",
         "screenshot",
@@ -569,11 +570,22 @@
         },
         {
           "type": "object",
+          "required": ["hcGetLog"],
+          "additionalProperties": false,
+          "properties": {
+            "hcGetLog": {
+              "$ref": "#/$defs/hcGetLogParams"
+            }
+          }
+        },
+        {
+          "type": "object",
           "minProperties": 1,
           "maxProperties": 1,
-          "not": {
-            "required": ["runFlow"]
-          },
+          "allOf": [
+            { "not": { "required": ["runFlow"] } },
+            { "not": { "required": ["hcGetLog"] } }
+          ],
           "propertyNames": {
             "$ref": "#/$defs/commandName"
           },
@@ -613,6 +625,28 @@
           }
         }
       ]
+    },
+    "hcGetLogParams": {
+      "type": "object",
+      "description": "Read named remote log files over SFTP. optional=true converts per-file retrieval failures to visible warnings.",
+      "required": ["files"],
+      "properties": {
+        "files": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["name", "path"],
+            "properties": {
+              "name": { "type": "string", "pattern": "^[A-Za-z0-9_-]+$" },
+              "path": { "type": "string", "pattern": "^/(?!\\.\\.(?:/|$))(?!.*\\/\\.\\.(?:/|$))" }
+            },
+            "additionalProperties": false
+          }
+        },
+        "optional": { "type": "boolean", "default": false }
+      },
+      "additionalProperties": false
     },
     "commandArray": {
       "type": "array",
