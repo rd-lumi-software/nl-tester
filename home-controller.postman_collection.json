@@ -1,0 +1,1351 @@
+{
+  "info": {
+    "name": "Lumi IoT v3 - Home Controller",
+    "description": "Collection Postman hợp nhất toàn bộ API HTTP của Home Controller v3: System & Bridges (Health Check & Quản lý Scan, Reset), Devices (Quản lý, Điều khiển, Config), Groups (Tạo, Truy vấn, Thành viên, Điều khiển Virtual & BLE Mesh), Scenes (Tạo Normal & Lighting Scene, Quản lý, Active & Đồng bộ phần cứng BLE Mesh).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "hub_v3_url",
+      "value": "http://localhost:8080",
+      "type": "string"
+    },
+    {
+      "key": "bridge_protocol",
+      "value": "ble",
+      "type": "string"
+    },
+    {
+      "key": "device_id",
+      "value": "1164515091158932674",
+      "type": "string"
+    },
+    {
+      "key": "group_id",
+      "value": "4611686018427387905",
+      "type": "string"
+    },
+    {
+      "key": "member_id",
+      "value": "1164515091158932674",
+      "type": "string"
+    },
+    {
+      "key": "binding_id",
+      "value": "1164515091158932675",
+      "type": "string"
+    },
+    {
+      "key": "cell_id",
+      "value": "1164515091158932674",
+      "type": "string"
+    },
+    {
+      "key": "scene_id",
+      "value": "3458764513820540929",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "1. System & Bridges",
+      "item": [
+        {
+          "name": "System",
+          "item": [
+            {
+              "name": "Health Check",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{hub_v3_url}}/api/health_check",
+                  "host": ["{{hub_v3_url}}"],
+                  "path": ["api", "health_check"]
+                },
+                "description": "Kiểm tra tình trạng hoạt động của home-controller server. Response: `{ \"status\": bool }`."
+              }
+            }
+          ]
+        },
+        {
+          "name": "Bridge Operations",
+          "item": [
+            {
+              "name": "Start Scan Devices",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "{{hub_v3_url}}/api/bridges/{{bridge_protocol}}/start_scan",
+                  "host": ["{{hub_v3_url}}"],
+                  "path": [
+                    "api",
+                    "bridges",
+                    "{{bridge_protocol}}",
+                    "start_scan"
+                  ]
+                },
+                "description": "Bắt đầu quét tìm thiết bị mới qua Bridge tương ứng (`ble`, `zigbee`...). Trả về thời lượng quét: `{ \"duration\": usize }`."
+              }
+            },
+            {
+              "name": "Stop Scan Devices",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "{{hub_v3_url}}/api/bridges/{{bridge_protocol}}/stop_scan",
+                  "host": ["{{hub_v3_url}}"],
+                  "path": ["api", "bridges", "{{bridge_protocol}}", "stop_scan"]
+                },
+                "description": "Dừng phiên quét thiết bị trước khi hết thời gian timeout. Response: `{ \"status\": bool }`."
+              }
+            },
+            {
+              "name": "Reset Bridge",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "{{hub_v3_url}}/api/bridges/{{bridge_protocol}}/reset",
+                  "host": ["{{hub_v3_url}}"],
+                  "path": ["api", "bridges", "{{bridge_protocol}}", "reset"]
+                },
+                "description": "Reset bridge phần cứng (ví dụ BLE Bridge / Gateway). Xóa toàn bộ dữ liệu mạng mesh cục bộ và đưa bridge về trạng thái ban đầu. Protocol nhận: `ble`, `zigbee`, `virtual`."
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "2. Devices",
+      "item": [
+        {
+          "name": "Management",
+          "item": [
+            {
+              "name": "List All Devices",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{hub_v3_url}}/api/devices",
+                  "host": ["{{hub_v3_url}}"],
+                  "path": ["api", "devices"]
+                },
+                "description": "Lấy danh sách tất cả các thiết bị hiện có trong hệ thống cùng trạng thái và cấu hình."
+              }
+            },
+            {
+              "name": "Get Device State",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{hub_v3_url}}/api/devices/{{device_id}}/state",
+                  "host": ["{{hub_v3_url}}"],
+                  "path": ["api", "devices", "{{device_id}}", "state"]
+                },
+                "description": "Lấy vector trạng thái hiện tại (state vector) của thiết bị từ Runtime. Response: `Vec<At0micDataValue>`."
+              }
+            },
+            {
+              "name": "Add Device - BLE Lighting (Đèn Dimming & CCT)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "if (pm.response.code === 200) {",
+                      "    pm.collectionVariables.set('device_id', '1164515091158932674');",
+                      "    console.log('Saved default device_id: 1164515091158932674');",
+                      "}"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"devices\": [\n    {\n      \"id\": 1164515091158932674,\n      \"cell_type\": 2002,\n      \"cell_model_id\": 83,\n      \"cell_idx\": 2,\n      \"protocol\": \"ble\",\n      \"network_state\": \"Activated\",\n      \"network_data\": {\n        \"node_id\": 2,\n        \"dev_key\": \"0123456789abcdef0123456789abcdef\",\n        \"nwk_key\": \"fedcba9876543210fedcba9876543210\",\n        \"app_key\": \"11223344556677889900aabbccddeeff\"\n      },\n      \"spec\": {\n        \"inputs\": [\n          {\n            \"idx\": 1,\n            \"data_type\": {\n              \"type\": \"boolean\"\n            }\n          },\n          {\n            \"idx\": 2,\n            \"data_type\": {\n              \"type\": \"number\",\n              \"semantic\": {\n                \"unit\": \"%\",\n                \"min\": 0,\n                \"max\": 100\n              }\n            }\n          },\n          {\n            \"idx\": 3,\n            \"data_type\": {\n              \"type\": \"number\",\n              \"semantic\": {\n                \"unit\": \"K\",\n                \"min\": 2700,\n                \"max\": 6500\n              }\n            }\n          }\n        ],\n        \"states\": [\n          {\n            \"idx\": 1,\n            \"data_type\": {\n              \"type\": \"boolean\",\n              \"default\": false\n            }\n          },\n          {\n            \"idx\": 2,\n            \"data_type\": {\n              \"type\": \"number\",\n              \"default\": 100.0,\n              \"semantic\": {\n                \"unit\": \"%\",\n                \"min\": 0,\n                \"max\": 100\n              }\n            }\n          },\n          {\n            \"idx\": 3,\n            \"data_type\": {\n              \"type\": \"number\",\n              \"default\": 4000.0,\n              \"semantic\": {\n                \"unit\": \"K\",\n                \"min\": 2700,\n                \"max\": 6500\n              }\n            }\n          }\n        ],\n        \"outputs\": [\n          {\n            \"idx\": 1,\n            \"data_type\": {\n              \"type\": \"boolean\"\n            }\n          },\n          {\n            \"idx\": 2,\n            \"data_type\": {\n              \"type\": \"number\",\n              \"semantic\": {\n                \"unit\": \"%\",\n                \"min\": 0,\n                \"max\": 100\n              }\n            }\n          },\n          {\n            \"idx\": 3,\n            \"data_type\": {\n              \"type\": \"number\",\n              \"semantic\": {\n                \"unit\": \"K\",\n                \"min\": 2700,\n                \"max\": 6500\n              }\n            }\n          }\n        ]\n      },\n      \"profile\": {\n        \"encoder\": [\n          {\n            \"cell_ref\": \"input[1]\",\n            \"protocol_ref\": \"op=0x8202;type=bool;frame=sig_onoff_light\"\n          },\n          {\n            \"cell_ref\": \"input[2]\",\n            \"protocol_ref\": \"op=0x824C;type=u16;frame=sig_lightness;range=0..100:0..65535\"\n          },\n          {\n            \"cell_ref\": \"input[3]\",\n            \"protocol_ref\": \"op=0x8264;type=u16;frame=sig;range=2700..6500:800..20000\"\n          }\n        ],\n        \"decoder\": [\n          {\n            \"cell_ref\": \"state[1]\",\n            \"protocol_ref\": \"op=0x8204;type=bool\"\n          },\n          {\n            \"cell_ref\": \"state[2]\",\n            \"protocol_ref\": \"op=0x824E;type=u16;offset=0;range=0..100:0..65535\"\n          },\n          {\n            \"cell_ref\": \"state[3]\",\n            \"protocol_ref\": \"op=0x8266;type=u16;offset=0;range=2700..6500:800..20000\"\n          }\n        ]\n      }\n    }\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{hub_v3_url}}/api/devices",
+                  "host": ["{{hub_v3_url}}"],
+                  "path": ["api", "devices"]
+                },
+                "description": "Thêm mới thiết bị đèn thông minh BLE (`cell_type: 2002`, idx 1: Bật/Tắt, idx 2: Độ sáng 0-100%, idx 3: CCT 2700-6500K). `network_data` chứa mesh keys và `node_id`; `profile.encoder` ánh xạ lệnh điều khiển và hỗ trợ validate Lighting Scene."
+              }
+            },
+            {
+              "name": "Add Device - BLE Switch (Công tắc 1 nút)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"devices\": [\n    {\n      \"id\": 1164515091158932675,\n      \"cell_type\": 1001,\n      \"cell_model_id\": 2,\n      \"cell_idx\": 3,\n      \"protocol\": \"ble\",\n      \"network_state\": \"Activated\",\n      \"network_data\": {\n        \"node_id\": 3,\n        \"dev_key\": \"11112222333344445555666677778888\",\n        \"nwk_key\": \"fedcba9876543210fedcba9876543210\",\n        \"app_key\": \"11223344556677889900aabbccddeeff\"\n      },\n      \"spec\": {\n        \"inputs\": [\n          {\n            \"idx\": 1,\n            \"data_type\": {\n              \"type\": \"boolean\"\n            }\n          }\n        ],\n        \"states\": [\n          {\n            \"idx\": 1,\n            \"data_type\": {\n              \"type\": \"boolean\",\n              \"default\": false\n            }\n          }\n        ],\n        \"outputs\": [\n          {\n            \"idx\": 1,\n            \"data_type\": {\n              \"type\": \"boolean\"\n            }\n          }\n        ]\n      },\n      \"profile\": {\n        \"encoder\": [\n          {\n            \"cell_ref\": \"input[1]\",\n            \"protocol_ref\": \"op=0x8202;type=bool;frame=sig_onoff\"\n          }\n        ],\n        \"decoder\": [\n          {\n            \"cell_ref\": \"state[1]\",\n            \"protocol_ref\": \"op=0x8204;type=bool\"\n          }\n        ]\n      }\n    }\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{hub_v3_url}}/api/devices",
+                  "host": ["{{hub_v3_url}}"],
+                  "path": ["api", "devices"]
+                },
+                "description": "Thêm mới thiết bị công tắc 1 nút BLE (`cell_type: 1001`). `id` là số u64 At0micCellId, backend tự động trích xuất địa chỉ `mac` chuẩn hóa từ `id`."
+              }
+            },
+            {
+              "name": "Add Device - Virtual (Thiết bị ảo)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"devices\": [\n    {\n      \"id\": 1152921504606846978,\n      \"cell_type\": 1001,\n      \"cell_model_id\": 1,\n      \"cell_idx\": 0,\n      \"protocol\": \"virtual\",\n      \"network_state\": \"Activated\",\n      \"network_data\": null,\n      \"spec\": {\n        \"inputs\": [\n          {\n            \"idx\": 1,\n            \"data_type\": {\n              \"type\": \"boolean\"\n            }\n          }\n        ],\n        \"states\": [\n          {\n            \"idx\": 1,\n            \"data_type\": {\n              \"type\": \"boolean\",\n              \"default\": false\n            }\n          }\n        ],\n        \"outputs\": [\n          {\n            \"idx\": 1,\n            \"data_type\": {\n              \"type\": \"boolean\"\n            }\n          }\n        ]\n      },\n      \"profile\": {\n        \"encoder\": [],\n        \"decoder\": []\n      }\n    }\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{hub_v3_url}}/api/devices",
+                  "host": ["{{hub_v3_url}}"],
+                  "path": ["api", "devices"]
+                },
+                "description": "Thêm thiết bị ảo (Virtual) dùng để kiểm thử runtime mà không cần thiết bị phần cứng thật."
+              }
+            },
+            {
+              "name": "Delete Devices",
+              "request": {
+                "method": "DELETE",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"device_ids\": [\n    {{device_id}}\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{hub_v3_url}}/api/devices",
+                  "host": ["{{hub_v3_url}}"],
+                  "path": ["api", "devices"]
+                },
+                "description": "Xóa một hoặc nhiều thiết bị theo danh sách `device_ids`. Response: `{ \"count\": usize }`."
+              }
+            }
+          ]
+        },
+        {
+          "name": "Control",
+          "item": [
+            {
+              "name": "Control Device - Turn On (Bật)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "x-request-id",
+                    "value": "100001",
+                    "description": "ID định danh request (u64, tuỳ chọn)",
+                    "disabled": true
+                  },
+                  {
+                    "key": "x-user-id",
+                    "value": "user_01",
+                    "description": "ID người dùng gửi lệnh (tuỳ chọn)",
+                    "disabled": true
+                  },
+                  {
+                    "key": "x-app-id",
+                    "value": "app_user_01",
+                    "description": "ID ứng dụng gửi lệnh (tuỳ chọn)",
+                    "disabled": true
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "[\n  {\n    \"idx\": 1,\n    \"value\": true\n  }\n]",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{hub_v3_url}}/api/devices/{{device_id}}/control",
+                  "host": ["{{hub_v3_url}}"],
+                  "path": ["api", "devices", "{{device_id}}", "control"]
+                },
+                "description": "Gửi lệnh Bật (ON) thiết bị (idx 1 = true). Hỗ trợ các header truy vết tuỳ chọn: `x-request-id` (u64), `x-user-id`, `x-app-id`."
+              }
+            },
+            {
+              "name": "Control Device - Turn Off (Tắt)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "[\n  {\n    \"idx\": 1,\n    \"value\": false\n  }\n]",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{hub_v3_url}}/api/devices/{{device_id}}/control",
+                  "host": ["{{hub_v3_url}}"],
+                  "path": ["api", "devices", "{{device_id}}", "control"]
+                },
+                "description": "Gửi lệnh Tắt (OFF) thiết bị (idx 1 = false)."
+              }
+            },
+            {
+              "name": "Control Device - Dimming (Độ sáng)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "[\n  {\n    \"idx\": 2,\n    \"value\": 80.0\n  }\n]",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{hub_v3_url}}/api/devices/{{device_id}}/control",
+                  "host": ["{{hub_v3_url}}"],
+                  "path": ["api", "devices", "{{device_id}}", "control"]
+                },
+                "description": "Điều khiển độ sáng (dimming) của đèn (idx 2 = 80.0%)."
+              }
+            },
+            {
+              "name": "Control Device - CCT (Nhiệt độ màu)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "[\n  {\n    \"idx\": 3,\n    \"value\": 4500.0\n  }\n]",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{hub_v3_url}}/api/devices/{{device_id}}/control",
+                  "host": ["{{hub_v3_url}}"],
+                  "path": ["api", "devices", "{{device_id}}", "control"]
+                },
+                "description": "Điều khiển nhiệt độ màu CCT của đèn (idx 3 = 4500K)."
+              }
+            },
+            {
+              "name": "Control Device - Multi State (Bật + Đặt độ sáng)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "[\n  {\n    \"idx\": 1,\n    \"value\": true\n  },\n  {\n    \"idx\": 2,\n    \"value\": 90.0\n  }\n]",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{hub_v3_url}}/api/devices/{{device_id}}/control",
+                  "host": ["{{hub_v3_url}}"],
+                  "path": ["api", "devices", "{{device_id}}", "control"]
+                },
+                "description": "Gửi nhiều trạng thái trong 1 payload (Bật đèn đồng thời đặt độ sáng 90%)."
+              }
+            },
+            {
+              "name": "Control Device - Curtain Level (Vị trí rèm %)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "[\n  {\n    \"idx\": 2,\n    \"value\": 50.0\n  }\n]"
+                },
+                "url": {
+                  "raw": "{{hub_v3_url}}/api/devices/{{device_id}}/control",
+                  "host": ["{{hub_v3_url}}"],
+                  "path": ["api", "devices", "{{device_id}}", "control"]
+                },
+                "description": "Đặt vị trí phần trăm rèm / cửa cuốn (idx 2: 0% là mở hết, 100% là đóng kín)."
+              }
+            },
+            {
+              "name": "Control Device - Curtain Stop (Dừng rèm)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "[\n  {\n    \"idx\": 3,\n    \"value\": false\n  }\n]"
+                },
+                "url": {
+                  "raw": "{{hub_v3_url}}/api/devices/{{device_id}}/control",
+                  "host": ["{{hub_v3_url}}"],
+                  "path": ["api", "devices", "{{device_id}}", "control"]
+                },
+                "description": "Dừng hành trình động cơ rèm / cửa cuốn tức thì (idx 3: value = false)."
+              }
+            }
+          ]
+        },
+        {
+          "name": "Config & Command",
+          "item": [
+            {
+              "name": "Set Device Config",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "x-request-id",
+                    "value": "100002",
+                    "description": "ID định danh request (u64, tuỳ chọn)",
+                    "disabled": true
+                  },
+                  {
+                    "key": "x-user-id",
+                    "value": "user_01",
+                    "description": "ID người dùng gửi lệnh (tuỳ chọn)",
+                    "disabled": true
+                  },
+                  {
+                    "key": "x-app-id",
+                    "value": "app_user_01",
+                    "description": "ID ứng dụng gửi lệnh (tuỳ chọn)",
+                    "disabled": true
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"fade_time\": 500,\n  \"name\": \"Đèn Bàn Làm Việc\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{hub_v3_url}}/api/devices/{{device_id}}/config",
+                  "host": ["{{hub_v3_url}}"],
+                  "path": ["api", "devices", "{{device_id}}", "config"]
+                },
+                "description": "Lưu cấu hình mở rộng (key-value) cho thiết bị. Hỗ trợ các header truy vết tuỳ chọn: `x-request-id` (u64), `x-user-id`, `x-app-id`."
+              }
+            },
+            {
+              "name": "Execute Device Command",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "x-request-id",
+                    "value": "100003",
+                    "description": "ID định danh request (u64, tuỳ chọn)",
+                    "disabled": true
+                  },
+                  {
+                    "key": "x-user-id",
+                    "value": "user_01",
+                    "description": "ID người dùng gửi lệnh (tuỳ chọn)",
+                    "disabled": true
+                  },
+                  {
+                    "key": "x-app-id",
+                    "value": "app_user_01",
+                    "description": "ID ứng dụng gửi lệnh (tuỳ chọn)",
+                    "disabled": true
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"command\": \"identify\",\n  \"payload\": {\n    \"duration\": 5\n  }\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{hub_v3_url}}/api/devices/{{device_id}}/execute",
+                  "host": ["{{hub_v3_url}}"],
+                  "path": ["api", "devices", "{{device_id}}", "execute"]
+                },
+                "description": "Thực thi command tùy biến trên thiết bị (ví dụ nháy đèn identify 5 giây, reset, v.v.). Hỗ trợ các header truy vết tuỳ chọn: `x-request-id` (u64), `x-user-id`, `x-app-id`."
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "3. Groups",
+      "item": [
+        {
+          "name": "Create Group",
+          "item": [
+            {
+              "name": "Create Group - Minimal (Tự sinh ID & Mesh Address)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "if (pm.response.code === 200) {",
+                      "    var res = pm.response.json();",
+                      "    var id = (res && res.id) || (res && res.data && res.data.id);",
+                      "    if (id) {",
+                      "        pm.collectionVariables.set('group_id', String(id));",
+                      "        console.log('Saved group_id:', id);",
+                      "    }",
+                      "}"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Nhóm BLE Tối Giản\",\n  \"type\": \"ble\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{hub_v3_url}}/api/groups",
+                  "host": ["{{hub_v3_url}}"],
+                  "path": ["api", "groups"]
+                },
+                "description": "Mẫu tối giản nhất: Chỉ cần `name` và `type` (`\"ble\"` hoặc `\"normal\"`). Backend tự sinh `group_id` và tự cấp phát `mesh_index` (nếu là BLE)."
+              }
+            },
+            {
+              "name": "Create BLE Group (Mẫu đầy đủ chi tiết)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "if (pm.response.code === 200) {",
+                      "    var res = pm.response.json();",
+                      "    var id = (res && res.id) || (res && res.data && res.data.id);",
+                      "    if (id) {",
+                      "        pm.collectionVariables.set('group_id', String(id));",
+                      "        console.log('Saved group_id:', id);",
+                      "    }",
+                      "}"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Nhóm Thiết Bị BLE Phòng Khách\",\n  \"type\": \"ble\",\n  \"mesh_index\": 1,\n  \"model_id\": 10000,\n  \"status\": \"activated\",\n  \"enable\": true,\n  \"app_id\": \"app_user_01\",\n  \"hub_id\": \"hub_living_room\",\n  \"members\": [\n    {\n      \"cell_id\": 1164515091158932674,\n      \"status\": \"pending\"\n    }\n  ],\n  \"bindings\": [\n    {\n      \"cell_id\": 1164515091158932675,\n      \"status\": \"pending\"\n    }\n  ],\n  \"attr\": {},\n  \"spec\": {\n    \"inputs\": [\n      {\n        \"idx\": 1,\n        \"data_type\": {\n          \"type\": \"boolean\"\n        }\n      }\n    ],\n    \"states\": [\n      {\n        \"idx\": 1,\n        \"data_type\": {\n          \"type\": \"boolean\"\n        }\n      }\n    ],\n    \"outputs\": [\n      {\n        \"idx\": 1,\n        \"data_type\": {\n          \"type\": \"boolean\"\n        }\n      }\n    ]\n  },\n  \"profile\": {\n    \"encoder\": [\n      {\n        \"cell_ref\": \"input[1]\",\n        \"protocol_ref\": \"op=0x8203;type=bool;frame=sig_onoff\"\n      }\n    ],\n    \"decoder\": []\n  }\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{hub_v3_url}}/api/groups",
+                  "host": ["{{hub_v3_url}}"],
+                  "path": ["api", "groups"]
+                },
+                "description": "Mẫu đầy đủ cho Group BLE: Gồm `type` (\"ble\"), `mesh_index` (có thể truyền số thứ tự 1..=16127 hoặc địa chỉ multicast 0xC001..=0xFEFF (ví dụ 49153); backend sẽ tự động chuẩn hóa về dải multicast), `model_id` (mặc định 10000 cho BLE Group OnOff), `status`, `enable`, `app_id`, `hub_id`, danh sách `members` (thiết bị), `bindings` (công tắc), `attr`, `spec` và `profile`."
+              }
+            },
+            {
+              "name": "Create Normal/Virtual Group (Mẫu đầy đủ chi tiết)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "if (pm.response.code === 200) {",
+                      "    var res = pm.response.json();",
+                      "    var id = (res && res.id) || (res && res.data && res.data.id);",
+                      "    if (id) {",
+                      "        pm.collectionVariables.set('group_id', String(id));",
+                      "        console.log('Saved group_id:', id);",
+                      "    }",
+                      "}"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Nhóm Bơm Nước và Quạt Hút\",\n  \"type\": \"normal\",\n  \"model_id\": 10001,\n  \"status\": \"activated\",\n  \"enable\": true,\n  \"app_id\": \"app_user_01\",\n  \"hub_id\": \"hub_living_room\",\n  \"members\": [\n    {\n      \"cell_id\": 1164515091158932674,\n      \"status\": \"pending\"\n    }\n  ],\n  \"bindings\": [],\n  \"attr\": {\n    \"auto_sync\": true\n  },\n  \"spec\": {\n    \"inputs\": [\n      {\n        \"idx\": 1,\n        \"data_type\": {\n          \"type\": \"boolean\"\n        }\n      }\n    ],\n    \"states\": [\n      {\n        \"idx\": 1,\n        \"data_type\": {\n          \"type\": \"boolean\"\n        }\n      }\n    ],\n    \"outputs\": [\n      {\n        \"idx\": 1,\n        \"data_type\": {\n          \"type\": \"boolean\"\n        }\n      }\n    ]\n  },\n  \"profile\": {\n    \"encoder\": [],\n    \"decoder\": []\n  }\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{hub_v3_url}}/api/groups",
+                  "host": ["{{hub_v3_url}}"],
+                  "path": ["api", "groups"]
+                },
+                "description": "Mẫu đầy đủ cho Group Normal (Virtual): Không có mesh_index, `model_id` mặc định 10001, dùng liên kết logic runtime giữa các cell trong hub."
+              }
+            }
+          ]
+        },
+        {
+          "name": "Queries & Info",
+          "item": [
+            {
+              "name": "List All Groups",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{hub_v3_url}}/api/groups",
+                  "host": ["{{hub_v3_url}}"],
+                  "path": ["api", "groups"]
+                },
+                "description": "Lấy danh sách tất cả các Group hiện có trong hệ thống."
+              }
+            },
+            {
+              "name": "Get Group Details",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{hub_v3_url}}/api/groups/{{group_id}}",
+                  "host": ["{{hub_v3_url}}"],
+                  "path": ["api", "groups", "{{group_id}}"]
+                },
+                "description": "Xem chi tiết Group (bao gồm danh sách members, bindings và trạng thái đồng bộ Syncing/Activated/Error)."
+              }
+            },
+            {
+              "name": "Get Group State",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{hub_v3_url}}/api/groups/{{group_id}}/state",
+                  "host": ["{{hub_v3_url}}"],
+                  "path": ["api", "groups", "{{group_id}}", "state"]
+                },
+                "description": "Lấy các giá trị trạng thái hiện tại được lưu trong GroupCell của Runtime."
+              }
+            },
+            {
+              "name": "Update Group (PATCH)",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Nhóm Đèn Phòng Khách (Cập nhật)\",\n  \"enable\": true,\n  \"status\": \"activated\",\n  \"app_id\": \"app_user_01\",\n  \"hub_id\": \"hub_living_room\",\n  \"attr\": {\n    \"fade_time\": 500\n  }\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{hub_v3_url}}/api/groups/{{group_id}}",
+                  "host": ["{{hub_v3_url}}"],
+                  "path": ["api", "groups", "{{group_id}}"]
+                },
+                "description": "Cập nhật từng phần (PATCH/PUT) cho Group: Chỉ cập nhật các trường được truyền lên (name, enable, status, mesh_index, model_id, app_id, hub_id, attr, spec, profile), giữ nguyên các trường khác."
+              }
+            },
+            {
+              "name": "Delete Group",
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{hub_v3_url}}/api/groups/{{group_id}}",
+                  "host": ["{{hub_v3_url}}"],
+                  "path": ["api", "groups", "{{group_id}}"]
+                },
+                "description": "Xóa group khỏi hệ thống và hủy đăng ký GroupCell trong Runtime."
+              }
+            }
+          ]
+        },
+        {
+          "name": "Members & Bindings",
+          "item": [
+            {
+              "name": "Add Members to Group",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"member_ids\": [\n    {{member_id}}\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{hub_v3_url}}/api/groups/{{group_id}}/members",
+                  "host": ["{{hub_v3_url}}"],
+                  "path": ["api", "groups", "{{group_id}}", "members"]
+                },
+                "description": "Thêm một hoặc nhiều thiết bị vào group bằng mảng member_ids. Với BLE Group, lệnh này sẽ gửi CFG_MODEL_SUB_ADD xuống thiết bị."
+              }
+            },
+            {
+              "name": "Remove Member from Group",
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{hub_v3_url}}/api/groups/{{group_id}}/members/{{member_id}}",
+                  "host": ["{{hub_v3_url}}"],
+                  "path": [
+                    "api",
+                    "groups",
+                    "{{group_id}}",
+                    "members",
+                    "{{member_id}}"
+                  ]
+                },
+                "description": "Gỡ bỏ Thiết bị đầu ra khỏi BLE/Lighting Group."
+              }
+            },
+            {
+              "name": "Add Bindings to Group (Công tắc)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"binding_ids\": [\n    {{binding_id}}\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{hub_v3_url}}/api/groups/{{group_id}}/bindings",
+                  "host": ["{{hub_v3_url}}"],
+                  "path": ["api", "groups", "{{group_id}}", "bindings"]
+                },
+                "description": "Gán một hoặc nhiều công tắc (switch) vào group bằng mảng binding_ids để phát trực tiếp multicast (CFG_MODEL_PUB_SET)."
+              }
+            },
+            {
+              "name": "Remove Binding from Group",
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{hub_v3_url}}/api/groups/{{group_id}}/bindings/{{binding_id}}",
+                  "host": ["{{hub_v3_url}}"],
+                  "path": [
+                    "api",
+                    "groups",
+                    "{{group_id}}",
+                    "bindings",
+                    "{{binding_id}}"
+                  ]
+                },
+                "description": "Gỡ bỏ công tắc khỏi group."
+              }
+            },
+            {
+              "name": "Retry Group Configuration",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"cell_ids\": [\n    {{member_id}}\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{hub_v3_url}}/api/groups/{{group_id}}/retry",
+                  "host": ["{{hub_v3_url}}"],
+                  "path": ["api", "groups", "{{group_id}}", "retry"]
+                },
+                "description": "Thử lại (Retry) nạp cấu hình BLE Mesh cho các thành viên hoặc công tắc bị lỗi (Error). Có thể truyền mảng cell_ids để retry đích danh, hoặc để trống để retry toàn bộ các item lỗi."
+              }
+            }
+          ]
+        },
+        {
+          "name": "Group Control",
+          "item": [
+            {
+              "name": "Control Group - Turn On (Bật)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "x-request-id",
+                    "value": "100004",
+                    "description": "ID định danh request (u64, tuỳ chọn)",
+                    "disabled": true
+                  },
+                  {
+                    "key": "x-user-id",
+                    "value": "user_01",
+                    "description": "ID người dùng gửi lệnh (tuỳ chọn)",
+                    "disabled": true
+                  },
+                  {
+                    "key": "x-app-id",
+                    "value": "app_user_01",
+                    "description": "ID ứng dụng gửi lệnh (tuỳ chọn)",
+                    "disabled": true
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "[\n  {\n    \"idx\": 1,\n    \"value\": true\n  }\n]",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{hub_v3_url}}/api/groups/{{group_id}}/control",
+                  "host": ["{{hub_v3_url}}"],
+                  "path": ["api", "groups", "{{group_id}}", "control"]
+                },
+                "description": "Gửi lệnh Bật (ON) toàn bộ thiết bị trong group (idx 1 = true). Hỗ trợ body dạng mảng `[...]` hoặc object `{\"state\": [...]}` và các header truy vết `x-request-id`, `x-user-id`, `x-app-id`."
+              }
+            },
+            {
+              "name": "Control Group - Turn Off (Tắt)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "[\n  {\n    \"idx\": 1,\n    \"value\": false\n  }\n]",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{hub_v3_url}}/api/groups/{{group_id}}/control",
+                  "host": ["{{hub_v3_url}}"],
+                  "path": ["api", "groups", "{{group_id}}", "control"]
+                },
+                "description": "Gửi lệnh Tắt (OFF) toàn bộ thiết bị trong group (idx 1 = false)."
+              }
+            },
+            {
+              "name": "Control Group - Dimming (Độ sáng)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "[\n  {\n    \"idx\": 2,\n    \"value\": 75.0\n  }\n]",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{hub_v3_url}}/api/groups/{{group_id}}/control",
+                  "host": ["{{hub_v3_url}}"],
+                  "path": ["api", "groups", "{{group_id}}", "control"]
+                },
+                "description": "Điều khiển độ sáng (dimming) của nhóm đèn (idx 2 = 75.0%)."
+              }
+            },
+            {
+              "name": "Control Group - CCT (Nhiệt độ màu)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "[\n  {\n    \"idx\": 3,\n    \"value\": 4000.0\n  }\n]",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{hub_v3_url}}/api/groups/{{group_id}}/control",
+                  "host": ["{{hub_v3_url}}"],
+                  "path": ["api", "groups", "{{group_id}}", "control"]
+                },
+                "description": "Điều khiển nhiệt độ màu CCT của nhóm đèn (idx 3 = 4000K)."
+              }
+            },
+            {
+              "name": "Control Group - Multi State (Bật + Đặt độ sáng)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "[\n  {\n    \"idx\": 1,\n    \"value\": true\n  },\n  {\n    \"idx\": 2,\n    \"value\": 90.0\n  }\n]",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{hub_v3_url}}/api/groups/{{group_id}}/control",
+                  "host": ["{{hub_v3_url}}"],
+                  "path": ["api", "groups", "{{group_id}}", "control"]
+                },
+                "description": "Gửi nhiều trạng thái trong cùng một lệnh (Vừa Bật ON vừa set Brightness 90%)."
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "4. Scenes",
+      "item": [
+        {
+          "name": "Create Scene",
+          "item": [
+            {
+              "name": "Create Scene - Normal",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "if (pm.response.code === 200) {",
+                      "    var res = pm.response.json();",
+                      "    var id = (res && res.id) || (res && res.data && res.data.id);",
+                      "    if (id) {",
+                      "        pm.collectionVariables.set('scene_id', String(id));",
+                      "        console.log('Saved scene_id:', id);",
+                      "    }",
+                      "}"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Chế độ xem phim\",\n  \"type\": \"normal\",\n  \"status\": \"activated\",\n  \"enable\": true,\n  \"app_id\": \"app_user_01\",\n  \"hub_id\": \"hub_living_room\",\n  \"bindings\": [\n    {\n      \"cell_id\": 1164515091158932674,\n      \"status\": \"pending\",\n      \"snapshot\": {\n        \"1\": true,\n        \"2\": 20.0\n      },\n      \"delay\": 1\n    },\n    {\n      \"cell_id\": 1164515091158932675,\n      \"status\": \"pending\",\n      \"snapshot\": {\n        \"1\": true\n      },\n      \"delay\": 3\n    }\n  ],\n  \"scheduler\": {\n    \"start\": {\n      \"time\": {\n        \"hour\": 20,\n        \"minute\": 0\n      }\n    },\n    \"end\": {\n      \"time\": {\n        \"hour\": 20,\n        \"minute\": 0\n      }\n    },\n    \"repeat\": {\n      \"once\": {\n        \"day\": {\n          \"type\": \"solar\",\n          \"year\": 2026,\n          \"month\": 10,\n          \"day\": 31\n        }\n      }\n    },\n    \"reminder\": null\n  },\n  \"scheduler_enable\": true\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{hub_v3_url}}/api/scenes",
+                  "host": ["{{hub_v3_url}}"],
+                  "path": ["api", "scenes"]
+                },
+                "description": "Tạo Normal Scene snapshot đa thiết bị, hỗ trợ lập lịch scheduler tự động kích hoạt (`scheduler_enable`, kèm tuỳ chọn `reminder`). `delay` là số giây từ mốc kích hoạt chung, chỉ áp dụng Normal Scene; thiếu trường mặc định 0."
+              }
+            },
+            {
+              "name": "Create Scene - Lighting (BLE Mesh)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "if (pm.response.code === 200) {",
+                      "    var res = pm.response.json();",
+                      "    var id = (res && res.id) || (res && res.data && res.data.id);",
+                      "    if (id) {",
+                      "        pm.collectionVariables.set('scene_id', String(id));",
+                      "        console.log('Saved scene_id:', id);",
+                      "    }",
+                      "}"
+                    ],
+                    "type": "text/javascript"
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Ăn tối lãng mạn\",\n  \"type\": \"lighting\",\n  \"mesh_index\": 1,\n  \"status\": \"activated\",\n  \"enable\": true,\n  \"app_id\": \"app_user_01\",\n  \"hub_id\": \"hub_living_room\",\n  \"bindings\": [\n    {\n      \"cell_id\": 1164515091158932674,\n      \"status\": \"pending\",\n      \"snapshot\": {\n        \"1\": true,\n        \"2\": 50.0,\n        \"3\": 3000.0\n      }\n    }\n  ],\n  \"scheduler\": {\n    \"start\": {\n      \"time\": {\n        \"hour\": 19,\n        \"minute\": 0\n      }\n    },\n    \"end\": {\n      \"time\": {\n        \"hour\": 19,\n        \"minute\": 0\n      }\n    },\n    \"repeat\": {\n      \"once\": {\n        \"day\": {\n          \"type\": \"solar\",\n          \"year\": 2026,\n          \"month\": 10,\n          \"day\": 31\n        }\n      }\n    },\n    \"reminder\": null\n  },\n  \"scheduler_enable\": false\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{hub_v3_url}}/api/scenes",
+                  "host": ["{{hub_v3_url}}"],
+                  "path": ["api", "scenes"]
+                },
+                "description": "Tạo Lighting Scene phần cứng. Tự động cấp phát `mesh_index` (hoặc truyền số thứ tự 1..=65535) và đồng bộ cấu hình lưu scene xuống các node BLE Mesh qua UART."
+              }
+            }
+          ]
+        },
+        {
+          "name": "Queries & Management",
+          "item": [
+            {
+              "name": "List All Scenes",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{hub_v3_url}}/api/scenes",
+                  "host": ["{{hub_v3_url}}"],
+                  "path": ["api", "scenes"]
+                },
+                "description": "Lấy danh sách tất cả các cảnh (Scene) trong hệ thống bao gồm cả Normal Scene và Lighting Scene."
+              }
+            },
+            {
+              "name": "Get Scene Details",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{hub_v3_url}}/api/scenes/{{scene_id}}",
+                  "host": ["{{hub_v3_url}}"],
+                  "path": ["api", "scenes", "{{scene_id}}"]
+                },
+                "description": "Lấy thông tin chi tiết của một cảnh theo At0micCellId."
+              }
+            },
+            {
+              "name": "Update Scene (PATCH)",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Chế độ xem phim (Cập nhật)\",\n  \"status\": \"activated\",\n  \"enable\": true,\n  \"mesh_index\": 1,\n  \"app_id\": \"app_user_01\",\n  \"hub_id\": \"hub_living_room\",\n  \"bindings\": [\n    {\n      \"cell_id\": 1164515091158932674,\n      \"status\": \"pending\",\n      \"snapshot\": {\n        \"1\": true,\n        \"2\": 30.0\n      },\n      \"delay\": 1\n    }\n  ],\n  \"scheduler\": {\n    \"start\": {\n      \"time\": {\n        \"hour\": 20,\n        \"minute\": 30\n      }\n    },\n    \"end\": {\n      \"time\": {\n        \"hour\": 20,\n        \"minute\": 30\n      }\n    },\n    \"repeat\": {\n      \"once\": {\n        \"day\": {\n          \"type\": \"solar\",\n          \"year\": 2026,\n          \"month\": 10,\n          \"day\": 31\n        }\n      }\n    },\n    \"reminder\": null\n  },\n  \"scheduler_enable\": true\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{hub_v3_url}}/api/scenes/{{scene_id}}",
+                  "host": ["{{hub_v3_url}}"],
+                  "path": ["api", "scenes", "{{scene_id}}"]
+                },
+                "description": "Cập nhật từng phần (PATCH/PUT) cho Scene: Chỉ cập nhật các trường được truyền lên (name, enable, status, mesh_index, scheduler, scheduler_enable, app_id, hub_id, bindings), giữ nguyên các trường khác. delay là số giây từ mốc kích hoạt chung, chỉ áp dụng Normal Scene; thiếu trường mặc định 0."
+              }
+            },
+            {
+              "name": "Add Scene Members",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "[\n  {\n    \"cell_id\": 1164515091158932674,\n    \"status\": \"pending\",\n    \"snapshot\": {\n      \"1\": true,\n      \"2\": 60.0\n    },\n    \"delay\": 1\n  }\n]",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{hub_v3_url}}/api/scenes/{{scene_id}}/members",
+                  "host": ["{{hub_v3_url}}"],
+                  "path": ["api", "scenes", "{{scene_id}}", "members"]
+                },
+                "description": "Thêm hoặc cập nhật snapshot cho danh sách thiết bị thành viên trong Scene. Hỗ trợ cả mảng hoặc object `{ \"members\": [...] }`. delay là số giây từ mốc kích hoạt chung, chỉ áp dụng Normal Scene; thiếu trường mặc định 0."
+              }
+            },
+            {
+              "name": "Remove Scene Member",
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{hub_v3_url}}/api/scenes/{{scene_id}}/members/{{member_id}}",
+                  "host": ["{{hub_v3_url}}"],
+                  "path": [
+                    "api",
+                    "scenes",
+                    "{{scene_id}}",
+                    "members",
+                    "{{member_id}}"
+                  ]
+                },
+                "description": "Xóa một thiết bị khỏi Scene (nếu là Lighting Scene sẽ gửi lệnh Scene Delete xuống thiết bị)."
+              }
+            },
+            {
+              "name": "Delete Scene",
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{hub_v3_url}}/api/scenes/{{scene_id}}",
+                  "host": ["{{hub_v3_url}}"],
+                  "path": ["api", "scenes", "{{scene_id}}"]
+                },
+                "description": "Xóa cảnh khỏi hệ thống, hủy đăng ký khỏi runtime và gửi lệnh Scene Delete (opcode 0x8246) xuống phần cứng nếu là Lighting Scene."
+              }
+            },
+            {
+              "name": "Retry Scene Configuration",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"cell_ids\": [\n    {{member_id}}\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{hub_v3_url}}/api/scenes/{{scene_id}}/retry",
+                  "host": ["{{hub_v3_url}}"],
+                  "path": ["api", "scenes", "{{scene_id}}", "retry"]
+                },
+                "description": "Thử lại (Retry) nạp cấu hình Scene cho các thiết bị bị lỗi (Error). Có thể truyền mảng cell_ids để retry đích danh hoặc để trống để retry toàn bộ."
+              }
+            }
+          ]
+        },
+        {
+          "name": "Execution (Kích hoạt)",
+          "item": [
+            {
+              "name": "Active Scene (Kích hoạt)",
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "{{hub_v3_url}}/api/scenes/{{scene_id}}/active",
+                  "host": ["{{hub_v3_url}}"],
+                  "path": ["api", "scenes", "{{scene_id}}", "active"]
+                },
+                "description": "Kích hoạt cảnh bằng POST không có body. Normal Scene gửi từng snapshot theo delay (giây) từ cùng mốc runtime nhận kích hoạt; mặc định 0. Lighting Scene gọi BLE Mesh Scene Recall một lần, không áp dụng delay từng thiết bị. Phản hồi thành công không phải ACK thực thi của thiết bị."
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
