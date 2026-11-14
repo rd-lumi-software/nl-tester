@@ -1,0 +1,56 @@
+schemaVersion: reusable-test/v1alpha1
+kind: scenario-config
+id: switch-fixture
+template: template.yaml
+templateVersion: 0.5.0-draft
+profile: profile.yaml
+scope: hc-only
+targets:
+  source: hc-api
+  capability: switch.power
+  selection: all-matching
+  execution: sequential
+workload:
+  variants:
+    - id: toggle-and-reverse
+      sequence: [opposite-baseline, baseline]
+      cycles: 1
+      intervalMs: 80000
+    - id: repeat-baseline
+      sequence: [baseline, baseline]
+      cycles: 1
+      intervalMs: 80000
+    - id: repeat-changed
+      sequence: [opposite-baseline, opposite-baseline, baseline]
+      cycles: 1
+      intervalMs: 80000
+timeouts:
+  observeMs: 75000
+  requestMs: 15000
+failurePolicy:
+  retryCount: 0
+  quarantine: false
+  blockNextCase: false
+  continueNextCase: true
+  onStepFailure: continue-independent-steps
+  onUnsatisfiedDependency: record-not-run
+  onMissingPrerequisite: record-failed-check-and-skip-dependent-actions
+lifecycle:
+  beforeCase:
+    hook: capture-baseline
+  afterCase:
+    hook: restore-baseline
+    attempts: 1
+    verify: true
+    onFailure: continue-including-same-target
+capture:
+  start: before-first-dispatch
+  closeAfter: all-deadlines-and-cleanup-finished
+  raw: true
+  redact: false
+  truncate: false
+  logSnapshots: [before-case, after-cleanup]
+output:
+  root: ./output
+  newRunEveryInvocation: true
+  resume: false

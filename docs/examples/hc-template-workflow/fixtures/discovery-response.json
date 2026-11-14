@@ -1,0 +1,19 @@
+{
+  "entity": {
+    "id": "9007199254740993",
+    "cell_model_id": 7,
+    "cell_idx": 0,
+    "protocol": "v3"
+  },
+  "stateVector": [false, true],
+  "capabilityMapping": {
+    "capability": "switch.power",
+    "protocol": "v3",
+    "cellModelId": "7",
+    "inputIdx": 4,
+    "stateVectorIndex": 1,
+    "valueType": "boolean",
+    "allowedValues": [false, true],
+    "source": "mock-v3-protocol-contract"
+  }
+}

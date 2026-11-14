@@ -161,6 +161,13 @@ pub struct ControlResponse {
     pub required_evidence: Vec<EvidenceRecord>,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct ControlDispatchResponse {
+    /// Parsed raw response body retained independently from any later readback.
+    pub body: Value,
+    pub evidence: HttpCallEvidence,
+}
+
 pub struct HcHttpAdapter<T> {
     transport: T,
     base_url: String,
@@ -259,20 +266,9 @@ impl<T> HcHttpAdapter<T> {
     where
         T: HttpTransport,
     {
-        if changes.is_empty() {
-            return Err(HcHttpError::InvalidPayload(
-                "control changes must not be empty".into(),
-            ));
-        }
-        let body = changes
-            .iter()
-            .map(|change| json!({ "idx": change.idx, "value": change.value }))
-            .collect::<Vec<_>>();
-        let path = format!("/api/devices/{}/control", device_id.as_str());
-        // This call deliberately passes safe_get=false: control POST is never retried.
-        let (response, evidence) = self
-            .request_json(HttpMethod::Post, &path, Some(Value::Array(body)), false)
-            .await?;
+        let dispatch = self.dispatch(device_id, changes).await?;
+        let response = dispatch.body;
+        let evidence = dispatch.evidence;
         let dispatched = response
             .get("status")
             .and_then(Value::as_bool)
@@ -327,6 +323,36 @@ impl<T> HcHttpAdapter<T> {
         Err(HcHttpError::ReadbackMismatch {
             entity: device_id.as_str().to_string(),
             attempts: self.safe_get_max_attempts,
+        })
+    }
+
+    /// Sends exactly one control POST and returns its response/evidence without
+    /// coupling the request to readback or an assertion.
+    pub async fn dispatch(
+        &mut self,
+        device_id: &DecimalId,
+        changes: &[ControlChange],
+    ) -> Result<ControlDispatchResponse, HcHttpError>
+    where
+        T: HttpTransport,
+    {
+        if changes.is_empty() {
+            return Err(HcHttpError::InvalidPayload(
+                "control changes must not be empty".into(),
+            ));
+        }
+        let body = changes
+            .iter()
+            .map(|change| json!({ "idx": change.idx, "value": change.value }))
+            .collect::<Vec<_>>();
+        let path = format!("/api/devices/{}/control", device_id.as_str());
+        // This call deliberately passes safe_get=false: control POST is never retried.
+        let (body, evidence) = self
+            .request_json(HttpMethod::Post, &path, Some(Value::Array(body)), false)
+            .await?;
+        Ok(ControlDispatchResponse {
+            body,
+            evidence,
         })
     }
 

@@ -1,0 +1,87 @@
+schemaVersion: reusable-test/v1alpha1
+kind: business-template
+id: switch-power
+version: 0.5.0-draft
+parameters:
+  target: {type: capability-reference, capability: switch.power}
+  desiredState: {type: boolean}
+flow:
+  App:
+    - id: app.request-power
+      after: [hc.read-before]
+      execution: act
+      action: switch.request_power
+      target: "${target}"
+      value: "${desiredState}"
+    - id: app.receives-state
+      after: [hc.publishes-state]
+      execution: observe
+      action: state.receive_power
+      value: "${desiredState}"
+    - id: app.read-display
+      after: [app.request-power]
+      at: observation-deadline
+      execution: read
+      action: ui.read_power
+      target: "${target}"
+  HC:
+    - id: hc.read-before
+      execution: read
+      action: switch.read_power
+      source: live-api
+      target: "${target}"
+    - id: hc.receives-command
+      after: [app.request-power]
+      execution: observe
+      action: control.receive_request
+    - id: hc.dispatches-command
+      after: [hc.receives-command]
+      execution: observe
+      action: control.dispatch_to_device
+    - id: hc.receives-feedback
+      after: [device.reports-power]
+      execution: observe
+      action: control.receive_device_feedback
+    - id: hc.read-state
+      after: [app.request-power]
+      at: observation-deadline
+      execution: read
+      action: switch.read_power
+      source: live-api
+      target: "${target}"
+    - id: hc.publishes-state
+      after: [hc.receives-feedback]
+      execution: observe
+      action: state.publish_power
+  Device:
+    - id: device.receives-command
+      after: [hc.dispatches-command]
+      execution: observe
+      action: control.receive_command
+    - id: device.reports-power
+      after: [device.receives-command]
+      execution: observe
+      action: feedback.report_power
+expect:
+  App:
+    - {id: app-state, assertion: ui.power_equals, observation: app.read-display}
+  HC:
+    - {id: hc-state, assertion: state.power_equals, observation: hc.read-state, source: live-api}
+    - {id: hc-feedback, assertion: control.device_feedback_matches, observation: hc.receives-feedback}
+  Device:
+    - {id: device-report, assertion: feedback.power_equals, observation: device.reports-power}
+evidencePoints:
+  HC:
+    - {id: hc-api, kind: api-state, subject: HC, required: true}
+    - {id: hc-events, kind: raw-event-stream, subject: HC, required: true}
+    - {id: hc-log, kind: raw-log, subject: HC, required: true}
+  App:
+    - {id: app-ui, kind: ui-observation, subject: App, required: true}
+  Device:
+    - {id: device-report, kind: raw-feedback, subject: Device, required: true}
+supportingFlows:
+  capture-baseline:
+    - {id: baseline-read, actor: HC, execution: read, action: switch.read_power, target: "${target}", saveAs: baseline.power}
+  restore-baseline:
+    - {id: restore-send, actor: HC, execution: act, action: switch.request_power, target: "${target}", value: "${baseline.power}", requires: [baseline.power]}
+    - {id: restore-verify, actor: HC, execution: read, action: switch.read_power, target: "${target}", after: [restore-send], at: observation-deadline, expectValue: "${baseline.power}", requires: [baseline.power]}

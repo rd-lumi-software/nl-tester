@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://nlt-corp.github.io/lumi-tester/schema/environment-profile.schema.json",
+  "title": "Lumi Tester Environment Profile reusable-test/v1alpha1",
+  "type": "object", "additionalProperties": false,
+  "required": ["schemaVersion", "kind", "hc"],
+  "properties": {"schemaVersion": {"const": "reusable-test/v1alpha1"}, "kind": {"const": "environment-profile"}, "hc": {"type": "object", "additionalProperties": false, "required": ["adapter", "http", "websocket", "ssh", "logs"], "properties": {
+    "adapter": {"type": "string"},
+    "http": {"type": "object", "additionalProperties": false, "required": ["baseUrl"], "properties": {"baseUrl": {"type": "string", "pattern": "^https?://"}}},
+    "websocket": {"type": "object", "additionalProperties": false, "required": ["url"], "properties": {"url": {"type": "string", "pattern": "^wss?://"}}},
+    "ssh": {"type": "object", "additionalProperties": false, "required": ["host", "port", "user", "privateKeyFile", "passphraseFile", "hostKeyPolicy"], "properties": {"host": {"type": "string"}, "port": {"type": "integer", "minimum": 1, "maximum": 65535}, "user": {"type": "string"}, "privateKeyFile": {"type": "string"}, "passphraseFile": {"type": "string"}, "hostKeyPolicy": {"enum": ["strict", "lab-accept-presented-key"]}, "knownHostsFile": {"type": "string"}}},
+    "logs": {"type": "object", "additionalProperties": {"type": "string"}}
+  }}}
+}

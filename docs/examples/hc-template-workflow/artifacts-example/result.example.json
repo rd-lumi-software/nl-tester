@@ -1,0 +1,59 @@
+{
+  "illustrativeOnly": true,
+  "realExecution": false,
+  "runId": "EXAMPLE-NOT-A-REAL-RUN",
+  "template": {"id": "switch-power", "version": "0.1.0-draft"},
+  "scope": ["hc"],
+  "outsideScope": ["app", "device"],
+  "target": {"entity": "EXAMPLE_ONLY_SWITCH", "resolvedFrom": "hc-api"},
+  "summary": {"plannedCases": 4, "executedCases": 4, "passed": 3, "failed": 1},
+  "cases": [
+    {"id": "slow-cycle-1", "status": "PASS", "commandValues": [true, false]},
+    {"id": "slow-cycle-2", "status": "PASS", "commandValues": [true, false]},
+    {
+      "id": "fast-cycle-1",
+      "status": "FAILED",
+      "operations": [
+        {
+          "commandId": "EXAMPLE-COMMAND-5",
+          "desiredState": true,
+          "status": "FAILED",
+          "timeoutMs": 1500,
+          "assertions": [
+            {"id": "hc-accepted", "status": "PASS"},
+            {"id": "hc-feedback", "status": "FAILED", "reason": "no_matching_feedback_before_deadline"},
+            {"id": "hc-state", "status": "PASS", "observedValue": true},
+            {"id": "hc-log", "status": "PASS", "meaning": "raw_log_collected_not_content_analyzed"}
+          ],
+          "lateObservations": [
+            {"semantic": "control.device_feedback_matches", "afterDispatchMs": 1720, "value": true}
+          ],
+          "verdictChangedByLateObservation": false,
+          "evidenceRefs": [
+            {"kind": "raw-request-response", "reference": "EXAMPLE-COMMAND-5", "illustrativeOnly": true},
+            {"kind": "raw-event-stream", "variant": "fast", "illustrativeOnly": true},
+            {"kind": "api-state-readback", "reference": "EXAMPLE-COMMAND-5", "illustrativeOnly": true}
+          ]
+        },
+        {"desiredState": false, "status": "PASS", "dispatchedBeforePriorCommandTimeout": true}
+      ]
+    },
+    {"id": "fast-cycle-2", "status": "PASS", "commandValues": [true, false], "independentCaseNotCancelled": true}
+  ],
+  "workload": {
+    "plannedControlCommands": 8,
+    "dispatchedControlCommands": 8,
+    "notDispatchedCommands": 0,
+    "intervalMeaning": "dispatch-to-dispatch",
+    "note": "The fast variant dispatches every 200ms; all four commands are dispatched before its first 1500ms timeout. A later failure cannot undo a dispatch."
+  },
+  "cleanup": [
+    {"variant": "slow", "restoreStatus": "PASS", "verification": "reported_state_matches_baseline"},
+    {"variant": "fast", "restoreStatus": "PASS", "verification": "reported_state_matches_baseline"}
+  ],
+  "limitations": [
+    "All values in this file are fabricated examples, not observations from the configured HC.",
+    "No physical actuation measurement or DB persistence assertion.",
+    "Raw evidence referenced here is illustrative and is not included as real capture."
+  ]
+}

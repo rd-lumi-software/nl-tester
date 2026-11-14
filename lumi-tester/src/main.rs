@@ -175,6 +175,12 @@ enum Commands {
         command: PlanCommands,
     },
 
+    /// Validate and inspect reusable template/scenario/profile documents
+    Scenario {
+        #[command(subcommand)]
+        command: ScenarioCommands,
+    },
+
     Shell {
         /// Target platform
         #[arg(short, long, default_value = "android")]
@@ -432,6 +438,28 @@ enum PlanCommands {
         #[arg(long, default_value = "true")]
         json: bool,
     },
+}
+
+#[derive(Subcommand)]
+enum ScenarioCommands {
+    /// Validate a scenario and its referenced template/profile without connecting to HC
+    Validate { scenario: PathBuf, #[arg(long)] json: bool },
+    /// List planned variants and expectations without binding live targets
+    List { scenario: PathBuf, #[arg(long)] json: bool },
+    /// Run using local mock data only; this command never contacts HC
+    Run {
+        scenario: PathBuf,
+        #[arg(long, required = true)]
+        simulate: bool,
+        #[arg(long)]
+        inventory: PathBuf,
+        #[arg(long)]
+        output: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Print one bundled reusable-test JSON Schema
+    Schema { #[arg(long)] kind: String, #[arg(long, default_value = "true")] json: bool },
 }
 
 #[derive(Subcommand)]
@@ -1014,6 +1042,23 @@ async fn async_main() -> anyhow::Result<()> {
         Commands::Schema { json: _ } => {
             println!("{}", include_str!("../schema/lumi-test.schema.json"));
         }
+
+        Commands::Scenario { command } => match command {
+            ScenarioCommands::Validate { scenario, json } => lumi_tester::scenario::cli::validate(&scenario, json)?,
+            ScenarioCommands::List { scenario, json } => lumi_tester::scenario::cli::list(&scenario, json)?,
+            ScenarioCommands::Run { scenario, simulate: _, inventory, output, json } => {
+                if let Err(error) = lumi_tester::scenario::simulation::run_simulated(
+                    &scenario,
+                    &inventory,
+                    output.as_deref(),
+                    json,
+                ) {
+                    eprintln!("{error}");
+                    std::process::exit(error.exit_code());
+                }
+            }
+            ScenarioCommands::Schema { kind, json: _ } => lumi_tester::scenario::cli::print_schema(&kind)?,
+        },
 
         Commands::Plan { command } => match command {
             PlanCommands::Validate { plan, for_run, json } => {

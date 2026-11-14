@@ -1,0 +1,53 @@
+# Scenario timing hợp lệ; chạy bằng CLI hiện tại chỉ qua --simulate.
+schemaVersion: reusable-test/v1alpha1
+kind: scenario-config
+id: hc-switch-timing-example
+template: ../templates/switch-power.template.yaml
+templateVersion: 0.5.0-draft
+profile: ../profiles/hc-lab.profile.yaml
+scope: hc-only
+targets:
+  source: hc-api
+  capability: switch.power
+  selection: all-matching
+  execution: sequential
+workload:
+  variants:
+    - id: slow
+      sequence: [opposite-baseline, baseline]
+      intervalMs: 2000
+      cycles: 2
+    - id: fast
+      sequence: [opposite-baseline, baseline]
+      intervalMs: 200
+      cycles: 2
+timeouts:
+  requestMs: 15000
+  observeMs: 1500
+failurePolicy:
+  retryCount: 0
+  quarantine: false
+  blockNextCase: false
+  continueNextCase: true
+  onStepFailure: continue-independent-steps
+  onUnsatisfiedDependency: record-not-run
+  onMissingPrerequisite: record-failed-check-and-skip-dependent-actions
+lifecycle:
+  beforeCase:
+    hook: capture-baseline
+  afterCase:
+    hook: restore-baseline
+    attempts: 1
+    verify: true
+    onFailure: continue-including-same-target
+capture:
+  start: before-first-dispatch
+  closeAfter: all-deadlines-and-cleanup-finished
+  raw: true
+  redact: false
+  truncate: false
+  logSnapshots: [before-case, after-cleanup]
+output:
+  root: output
+  newRunEveryInvocation: true
+  resume: false

@@ -97,6 +97,44 @@ pub struct WsReadback {
     pub evidence: Vec<EvidenceRecord>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WsTextFrame {
+    pub bytes: Vec<u8>,
+    pub received_at_utc: String,
+    pub monotonic_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WsWindowEnd {
+    WindowElapsed,
+    StreamClosed,
+    SourceError(String),
+    CaptureSinkError,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WsTextWindowCapture {
+    pub started_at_utc: String,
+    pub ended_at_utc: String,
+    pub elapsed_ms: u64,
+    pub frames: Vec<WsTextFrame>,
+    pub end: WsWindowEnd,
+    /// True only when the requested window elapsed normally without a stream gap.
+    pub coverage_complete: bool,
+    pub captures_application_text_frames_only: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WsTextWindowSummary {
+    pub started_at_utc: String,
+    pub ended_at_utc: String,
+    pub elapsed_ms: u64,
+    pub frame_count: u64,
+    pub end: WsWindowEnd,
+    pub coverage_complete: bool,
+    pub captures_application_text_frames_only: bool,
+}
+
 pub struct HcWsAdapter<T> {
     transport: T,
     websocket_url: String,
@@ -148,7 +186,6 @@ where
         if self.connection.is_none() {
             self.connect().await?;
         }
-        self.subscribed = channels.to_vec();
         let request = json!({ "cmd": "subscribe", "payload": channels });
         self.send_json(&request).await?;
         let started = tokio::time::Instant::now();
@@ -164,11 +201,102 @@ where
             if frame.get("type").and_then(Value::as_str) == Some("subscribe_response") {
                 let accepted = frame.get("payload").and_then(Value::as_array).ok_or_else(|| HcWsError::Malformed("subscribe_response payload must be an array".into()))?;
                 if channels.iter().all(|channel| accepted.iter().any(|value| value.as_str() == Some(channel))) {
+                    self.subscribed = channels.to_vec();
                     return Ok(());
                 }
                 return Err(HcWsError::Malformed("subscribe_response did not acknowledge every channel".into()));
             }
         }
+    }
+
+    /// Collects every application text frame received during the open window.
+    /// It does not use the legacy first-match `expect_state` path or its bounded
+    /// evidence collector. Binary/control transport frames are not represented by
+    /// this API and are reported as source errors by the underlying connection.
+    pub async fn collect_text_window(
+        &mut self,
+        duration: Duration,
+    ) -> Result<WsTextWindowCapture, HcWsError> {
+        let mut frames = Vec::new();
+        let summary = self
+            .collect_text_window_with_sink(duration, |frame| {
+                frames.push(frame.clone());
+                Ok(())
+            })
+            .await?;
+        Ok(WsTextWindowCapture {
+            started_at_utc: summary.started_at_utc,
+            ended_at_utc: summary.ended_at_utc,
+            elapsed_ms: summary.elapsed_ms,
+            frames,
+            end: summary.end,
+            coverage_complete: summary.coverage_complete,
+            captures_application_text_frames_only: summary
+                .captures_application_text_frames_only,
+        })
+    }
+
+    /// Streams each received application text frame to a synchronous sink while
+    /// the bounded capture window is open. A sink failure ends capture visibly.
+    pub async fn collect_text_window_with_sink<F>(
+        &mut self,
+        duration: Duration,
+        mut sink: F,
+    ) -> Result<WsTextWindowSummary, HcWsError>
+    where
+        F: FnMut(&WsTextFrame) -> Result<(), ()>,
+    {
+        if self.connection.is_none() || self.subscribed.is_empty() {
+            return Err(HcWsError::Malformed(
+                "subscribe must be acknowledged before opening a capture window".into(),
+            ));
+        }
+        if duration.is_zero() {
+            return Err(HcWsError::Timeout);
+        }
+        let started_at_utc = chrono::Utc::now().to_rfc3339();
+        let started = tokio::time::Instant::now();
+        let mut frame_count = 0;
+        let end = loop {
+            let remaining = duration.saturating_sub(started.elapsed());
+            if remaining.is_zero() {
+                break WsWindowEnd::WindowElapsed;
+            }
+            let connection = self.connection.as_mut().ok_or(HcWsError::Closed)?;
+            match tokio::time::timeout(remaining, connection.receive_text()).await {
+                Err(_) => break WsWindowEnd::WindowElapsed,
+                Ok(Ok(Some(text))) => {
+                    let frame = WsTextFrame {
+                        bytes: text.into_bytes(),
+                        received_at_utc: chrono::Utc::now().to_rfc3339(),
+                        monotonic_ms: started.elapsed().as_millis().min(u64::MAX as u128) as u64,
+                    };
+                    frame_count += 1;
+                    if sink(&frame).is_err() {
+                        break WsWindowEnd::CaptureSinkError;
+                    }
+                }
+                Ok(Ok(None)) | Ok(Err(WsTransportError::Closed)) => {
+                    break WsWindowEnd::StreamClosed;
+                }
+                Ok(Err(WsTransportError::Timeout)) => {
+                    break WsWindowEnd::SourceError("transport receive timed out".into());
+                }
+                Ok(Err(WsTransportError::Transport(error))) => {
+                    break WsWindowEnd::SourceError(error);
+                }
+            }
+        };
+        let elapsed_ms = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
+        Ok(WsTextWindowSummary {
+            started_at_utc,
+            ended_at_utc: chrono::Utc::now().to_rfc3339(),
+            elapsed_ms,
+            frame_count,
+            coverage_complete: end == WsWindowEnd::WindowElapsed,
+            end,
+            captures_application_text_frames_only: true,
+        })
     }
 
     pub async fn expect_state(

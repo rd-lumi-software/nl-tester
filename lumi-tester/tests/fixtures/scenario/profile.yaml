@@ -1,0 +1,17 @@
+schemaVersion: reusable-test/v1alpha1
+kind: environment-profile
+hc:
+  adapter: simulated
+  http:
+    baseUrl: http://127.0.0.1:1
+  websocket:
+    url: ws://127.0.0.1:1/ws
+  ssh:
+    host: 127.0.0.1
+    port: 22
+    user: test
+    privateKeyFile: fake-key-reference.txt
+    passphraseFile: fake-passphrase-reference.txt
+    hostKeyPolicy: lab-accept-presented-key
+  logs:
+    home-controller: /tmp/mock-home-controller.log

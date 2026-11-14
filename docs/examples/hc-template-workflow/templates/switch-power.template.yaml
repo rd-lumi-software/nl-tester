@@ -1,0 +1,144 @@
+# Template hợp lệ với schema reusable-test/v1alpha1; runtime pilot hiện chỉ mô phỏng.
+schemaVersion: reusable-test/v1alpha1
+kind: business-template
+id: switch-power
+version: 0.5.0-draft
+description: Luồng chuẩn đầy đủ của tính năng điều khiển công tắc từ App tới thiết bị và phản hồi về App.
+
+parameters:
+  target: {type: capability-reference, capability: switch.power}
+  desiredState: {type: boolean}
+
+flow:
+  App:
+    - id: app.request-power
+      after: [hc.read-before]
+      description: Người dùng yêu cầu bật hoặc tắt công tắc.
+      execution: act
+      action: switch.request_power
+      target: "${target}"
+      value: "${desiredState}"
+
+    - id: app.receives-state
+      after: [hc.publishes-state]
+      description: App nhận trạng thái do HC phát về.
+      execution: observe
+      action: state.receive_power
+      value: "${desiredState}"
+
+    - id: app.read-display
+      after: [app.request-power]
+      at: observation-deadline
+      description: Đọc trạng thái công tắc đang hiển thị trên App.
+      execution: read
+      action: ui.read_power
+      target: "${target}"
+
+  HC:
+    - id: hc.read-before
+      description: Đọc state trước lệnh để phân loại transition/repeat; lỗi đọc không tự chặn action độc lập.
+      execution: read
+      action: switch.read_power
+      source: live-api
+      target: "${target}"
+
+    - id: hc.receives-command
+      after: [app.request-power]
+      description: HC tiếp nhận yêu cầu điều khiển.
+      execution: observe
+      action: control.receive_request
+
+    - id: hc.dispatches-command
+      after: [hc.receives-command]
+      description: HC gửi lệnh điều khiển xuống thiết bị.
+      execution: observe
+      action: control.dispatch_to_device
+
+    - id: hc.receives-feedback
+      after: [device.reports-power]
+      description: HC nhận phản hồi trạng thái từ thiết bị.
+      execution: observe
+      action: control.receive_device_feedback
+      value: "${desiredState}"
+
+    - id: hc.read-state
+      after: [app.request-power]
+      at: observation-deadline
+      description: Đọc lại state từ API HC để đối chiếu với yêu cầu.
+      execution: read
+      action: switch.read_power
+      source: live-api
+      target: "${target}"
+
+    - id: hc.publishes-state
+      after: [hc.receives-feedback]
+      description: HC phát trạng thái tương ứng về phía App.
+      execution: observe
+      action: state.publish_power
+      value: "${desiredState}"
+
+  Device:
+    - id: device.receives-command
+      after: [hc.dispatches-command]
+      description: Thiết bị nhận lệnh do HC gửi.
+      execution: observe
+      action: control.receive_command
+
+    - id: device.reports-power
+      after: [device.receives-command]
+      description: Thiết bị gửi bản tin phản hồi trạng thái.
+      execution: observe
+      action: feedback.report_power
+      value: "${desiredState}"
+
+# act là tác động runner chủ động tạo; observe là quan sát hành vi hệ thống.
+# Nhóm App/HC/Device chỉ tổ chức nội dung. Thứ tự phụ thuộc id/after, không phụ
+# thuộc vị trí nhóm hoặc thứ tự dòng YAML. Không có after tức là bước gốc.
+# Readback API/UI độc lập với việc có match feedback hay không, đọc tại deadline.
+# Publish là hành vi sản phẩm được collector thu, không đợi API readback.
+# Không gửi lệnh HC lần nữa để "thực hiện" hc.dispatches-command sau khi bấm App.
+# Collector mở trước action đầu để không bỏ event xảy ra sớm. Các bước observe
+# dùng stream đã thu, không tạo tác động trùng lặp. after biểu diễn phụ thuộc
+# nghiệp vụ, không chứng minh quan hệ nhân quả giữa một bản tin và một lệnh.
+# Thiết bị không có request ID: không dùng fromAction để ép gán phản hồi.
+# Scenario quy định cửa sổ quan sát và cách đối chiếu target/value; adapter giữ
+# nguồn raw, timestamp và mức liên kết thực sự có thể xác định.
+
+# Đây là các kỳ vọng logic, không ghi URL, topic, event name hoặc input index.
+# Chỉ expectation của actor thuộc scope config mới được đưa vào đánh giá.
+expect:
+  App:
+    - {id: app-state, assertion: ui.power_equals, observation: app.read-display, value: "${desiredState}"}
+  HC:
+    - {id: hc-accepted, assertion: control.accepted, observation: hc.receives-command}
+    - {id: hc-dispatched, assertion: control.dispatched, observation: hc.dispatches-command, appliesTo: transition}
+    - {id: hc-feedback, assertion: control.device_feedback_matches, observation: hc.receives-feedback, value: "${desiredState}", appliesTo: transition}
+    - {id: hc-state, assertion: state.power_equals, observation: hc.read-state, source: live-api, value: "${desiredState}"}
+    - {id: hc-published, assertion: state.power_published, observation: hc.publishes-state, value: "${desiredState}", appliesTo: transition}
+  Device:
+    - {id: device-report, assertion: feedback.power_equals, observation: device.reports-power, value: "${desiredState}", appliesTo: transition}
+
+evidencePoints:
+  App:
+    - {id: app-trace, kind: action-trace, subject: App, required: true}
+    - {id: app-ui, kind: ui-observation, subject: App, required: true}
+    - {id: app-image, kind: screenshot, subject: App, required: true}
+  HC:
+    - {id: hc-http, kind: command-request-response, subject: HC, required: true}
+    - {id: hc-events, kind: raw-event-stream, subject: HC, required: true}
+    - {id: hc-api, kind: api-state, subject: HC, required: true}
+    - {id: hc-log, kind: raw-log, subject: HC, required: true}
+    - {id: hc-related-state, kind: related-entity-state, subject: HC, required: false}
+  Device:
+    - {id: device-raw, kind: raw-feedback, subject: Device, required: true}
+
+# Core định nghĩa thao tác hỗ trợ; scenario chỉ chọn gọi lúc nào.
+supportingFlows:
+  capture-baseline:
+    - {id: baseline-read, actor: HC, execution: read, action: switch.read_power, target: "${target}", saveAs: baseline.power}
+  restore-baseline:
+    - {id: restore-send, actor: HC, execution: act, action: switch.request_power, target: "${target}", value: "${baseline.power}", requires: [baseline.power]}
+    - {id: restore-verify, actor: HC, execution: read, action: switch.read_power, target: "${target}", after: [restore-send], at: observation-deadline, expectValue: "${baseline.power}", requires: [baseline.power]}
+
+# Cách nhận ACK, event classification/correlation và mapping input/state do
+# adapter/profile thực hiện. Không khẳng định tác động vật lý từ ACK/state.

@@ -1,0 +1,42 @@
+{
+  "illustrativeOnly": true,
+  "realExecution": false,
+  "schemaVersion": "reusable-test/v1alpha1",
+  "template": {"id": "switch-power", "version": "0.5.0-draft"},
+  "runId": "EXAMPLE-NOT-A-REAL-RUN",
+  "executionStatus": "completed",
+  "cases": [
+    {
+      "id": "switch-01-toggle-cycle-1",
+      "target": "EXAMPLE_ONLY_SWITCH",
+      "variant": "toggle",
+      "cycle": 1,
+      "executionStatus": "completed",
+      "operations": [
+        {
+          "id": "on-1",
+          "desiredState": true,
+          "executionStatus": "completed",
+          "expectations": [
+            {"id": "hc-accepted", "status": "PASS"},
+            {"id": "hc-reported-state", "status": "PASS", "observedValue": true},
+            {"id": "hc-device-feedback", "status": "FAILED", "reason": "no_matching_event_before_deadline", "collectorCoverage": "full_observation_window"},
+            {"id": "hc-log-available", "status": "MISSING", "reason": "log_collection_error", "evidenceItem": "hc-log"},
+            {"id": "app-display", "status": "OUTSIDE_SCOPE"}
+          ]
+        }
+      ],
+      "evidence": [
+        {"id": "state-readback", "status": "CAPTURED", "artifactRef": "EXAMPLE-ONLY-NO-REAL-FILE"},
+        {"id": "hc-log", "status": "ERROR", "reason": "simulated_log_read_error", "artifactRef": null}
+      ],
+      "cleanup": {
+        "executionStatus": "error",
+        "expectations": [{"id": "restore-baseline", "status": "FAILED", "reason": "simulated_restore_mismatch"}],
+        "retryCount": 0,
+        "subsequentSchedule": "continue_including_same_target"
+      }
+    }
+  ],
+  "note": "Fabricated example; no overall PASS/FAILED for case, operation or run. Execution status completed does not mean all expectations passed."
+}

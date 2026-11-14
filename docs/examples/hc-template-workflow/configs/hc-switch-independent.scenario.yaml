@@ -1,0 +1,72 @@
+# Scenario hợp lệ cho CLI Phase 3; fixture run chỉ dùng --simulate.
+schemaVersion: reusable-test/v1alpha1
+kind: scenario-config
+id: hc-switch-independent
+template: ../templates/switch-power.template.yaml
+templateVersion: 0.5.0-draft
+profile: ../profiles/hc-lab.profile.yaml
+
+# Đã được người dùng xác định. Không đưa thao tác/payload adapter vào scenario.
+scope: hc-only
+
+# Đề xuất để review: lấy các công tắc hợp lệ từ API, không ghi/đoán ID hoặc index.
+targets:
+  source: hc-api
+  capability: switch.power
+  selection: all-matching
+  execution: sequential
+
+# Các timing là ví dụ chưa chạy/đo HC. Không có ID hoặc baseline của run trước.
+# Một case = target × variant × cycle; sequence resolve trước case từ baseline.
+workload:
+  variants:
+    - id: toggle-and-reverse
+      sequence: [opposite-baseline, baseline]
+      cycles: 1
+      intervalMs: 80000
+    - id: repeat-baseline
+      sequence: [baseline, baseline]
+      cycles: 1
+      intervalMs: 80000
+    - id: repeat-changed
+      sequence: [opposite-baseline, opposite-baseline, baseline]
+      cycles: 1
+      intervalMs: 80000
+
+# Đề xuất từ tình huống phản hồi 35–60s đã thảo luận, không phải đo trên HC này.
+timeouts:
+  observeMs: 75000
+  requestMs: 15000
+
+failurePolicy:
+  retryCount: 0
+  quarantine: false
+  blockNextCase: false
+  continueNextCase: true
+  # Policy đã chốt; tên field/value vẫn là cú pháp thiết kế chưa triển khai.
+  onStepFailure: continue-independent-steps
+  onUnsatisfiedDependency: record-not-run
+  onMissingPrerequisite: record-failed-check-and-skip-dependent-actions
+
+# Lifecycle này là lựa chọn của scenario mẫu, không hardcode vào core.
+lifecycle:
+  beforeCase:
+    hook: capture-baseline
+  afterCase:
+    hook: restore-baseline
+    attempts: 1
+    verify: true
+    onFailure: continue-including-same-target
+
+capture:
+  start: before-first-dispatch
+  closeAfter: all-deadlines-and-cleanup-finished
+  raw: true
+  redact: false
+  truncate: false
+  logSnapshots: [before-case, after-cleanup]
+
+output:
+  root: output
+  newRunEveryInvocation: true
+  resume: false
