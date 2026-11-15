@@ -1,4 +1,4 @@
-use crate::parser::types::{TargetId, TestCommand};
+use crate::parser::types::{TapParamsInput, TargetId, TestCommand};
 use crate::runner::context::TestContext;
 use serde::{Deserialize, Serialize};
 
@@ -9,6 +9,12 @@ pub enum AdapterStatus {
     Failed,
     Blocked,
     Error,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AdapterObservationError {
+    Unsupported(String),
+    Failed(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -117,5 +123,21 @@ pub trait TargetAdapter: Send {
     fn open(&mut self, context: &TestContext) -> AdapterResult;
     fn update_context(&mut self, _context: &TestContext) {}
     fn execute(&mut self, command: &TestCommand, scope: &TargetScope) -> AdapterResult;
+    /// Read a typed UI field through the existing PlatformDriver. Adapters
+    /// without a UI target return an explicit unsupported-source error.
+    fn observe_ui_value(&mut self, _selector: &TapParamsInput, _field: &str) -> Result<serde_json::Value, String> {
+        Err("adapter does not expose a typed UI reader".into())
+    }
+    /// Consume a value already collected by an observation source. This must
+    /// not issue a control command.
+    fn observe_source(
+        &mut self,
+        _source: &str,
+        _target_id: &str,
+    ) -> Result<serde_json::Value, AdapterObservationError> {
+        Err(AdapterObservationError::Unsupported(
+            "adapter has no active collector for this observation source".into(),
+        ))
+    }
     fn close(&mut self, context: &TestContext) -> AdapterResult;
 }

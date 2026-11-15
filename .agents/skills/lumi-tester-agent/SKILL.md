@@ -1,9 +1,34 @@
 ---
 name: lumi-tester-agent
-description: Use when AI (Codex, Antigravity) must design, write, validate, run, or debug Lumi Tester YAML flows for Android, iOS, Android Auto, Web, macOS, Windows, or a real HC gateway using platform lumi_hc; inspect validate/list/doctor/schema output, reports, evidence, screenshots, UI XML, logs, or rerun a failing command by index.
+description: Use when AI (Codex, Antigravity) must design, write, validate, run, or debug Lumi Tester YAML flows for Android, iOS, Android Auto, Web, macOS, Windows, or a real HC gateway using platform lumi_hc; inspect validate/list/doctor/schema output, reports, evidence, screenshots, UI XML, logs, or rerun a failing command by index. Also use for execution-only handoffs of prepared flows or reusable template/scenario/profile bundles without edits, debugging, retries or environment repair.
 ---
 
 # Lumi Tester Agent
+
+## Select the role before taking action
+
+**Execution-only is an added mode. The existing authoring/debugging guidance
+below remains available for requests that include those tasks.**
+
+| Request | Instructions to follow |
+| --- | --- |
+| "Only execute", "just run and hand off", "chỉ thực thi", or a prepared execution packet from the orchestrator | Read [execution-only.md](references/execution-only.md), execute its bounded workflow, then return the factual handoff |
+| Explicitly design/write/debug a flow or inspect evidence | Use the existing authoring/debugging guidance below within the requested scope |
+| Prepared execution is missing a file, target, permission or required command detail | Report the missing item; stay in execution-only mode rather than switching to authoring/debugging |
+
+Execution-only applies to both legacy canonical flows and reusable scenarios,
+on every platform. In that mode, the instructions below to install tools,
+discover devices, author/generate YAML, fix dependencies, inspect raw evidence,
+patch selectors, rerun commands or strengthen self-tests **do not apply**.
+Use only the prepared execution steps and the necessary validate/list gates.
+Availability of a tool, reference or device does not authorize extra work.
+Do not spawn agents or switch models merely to execute a packet.
+
+If the user asks for execution without enough detail to determine the intended
+artifact or mode, ask a focused question and do not begin authoring, discovery
+or control. Never treat an incomplete execution packet as permission to repair it.
+
+## Existing authoring and debugging workflow
 
 Use this skill to operate Lumi Tester as an AI test author and debugger. It is
 for writing and running tests, not for extending the Lumi Tester framework

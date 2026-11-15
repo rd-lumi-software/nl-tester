@@ -1,0 +1,17 @@
+schemaVersion: reusable-test/v2alpha1
+kind: scenario-config
+id: switch-scope-contract
+template: template.yaml
+templateVersion: "1.0.0"
+profile: profile.yaml
+scope: hc-only
+targets:
+  capability: switch.power
+parameters:
+  targetName: switch-one
+  targetId: "1001"
+  desiredState: false
+  mode: "off"
+  targetNames: [switch-one]
+  options: {retries: 2, enabled: true}
+  screen: overview

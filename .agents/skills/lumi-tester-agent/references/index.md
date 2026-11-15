@@ -17,6 +17,8 @@ needed.
 
 ## Workflow References
 
+- `execution-only.md`: prepared canonical-flow or reusable-scenario execution;
+  read first for execution-only handoffs and skip authoring/debug references.
 - `command-catalog.md`: examples and intent for common YAML commands.
 - `testcase-design.md`: coverage design, generated suite layout, grouping, and
   stop conditions.

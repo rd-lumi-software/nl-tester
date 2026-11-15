@@ -449,17 +449,27 @@ enum ScenarioCommands {
     /// Run using local mock data only; this command never contacts HC
     Run {
         scenario: PathBuf,
-        #[arg(long, required = true)]
+        #[arg(long, conflicts_with = "live")]
         simulate: bool,
+        /// Connect to the HC using the selected live profile. This can send control commands.
+        #[arg(long, conflicts_with = "simulate")]
+        live: bool,
         #[arg(long)]
-        inventory: PathBuf,
+        inventory: Option<PathBuf>,
         #[arg(long)]
         output: Option<PathBuf>,
         #[arg(long)]
         json: bool,
     },
     /// Print one bundled reusable-test JSON Schema
-    Schema { #[arg(long)] kind: String, #[arg(long, default_value = "true")] json: bool },
+    Schema {
+        #[arg(long)]
+        kind: String,
+        #[arg(long, default_value = "v1alpha1")]
+        version: String,
+        #[arg(long, default_value = "true")]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1046,18 +1056,39 @@ async fn async_main() -> anyhow::Result<()> {
         Commands::Scenario { command } => match command {
             ScenarioCommands::Validate { scenario, json } => lumi_tester::scenario::cli::validate(&scenario, json)?,
             ScenarioCommands::List { scenario, json } => lumi_tester::scenario::cli::list(&scenario, json)?,
-            ScenarioCommands::Run { scenario, simulate: _, inventory, output, json } => {
-                if let Err(error) = lumi_tester::scenario::simulation::run_simulated(
-                    &scenario,
-                    &inventory,
-                    output.as_deref(),
-                    json,
-                ) {
-                    eprintln!("{error}");
-                    std::process::exit(error.exit_code());
+            ScenarioCommands::Run { scenario, simulate, live, inventory, output, json } => {
+                if simulate {
+                    let Some(inventory) = inventory else {
+                        anyhow::bail!("--simulate requires --inventory <fixture.json>");
+                    };
+                    if let Err(error) = lumi_tester::scenario::simulation::run_simulated(
+                        &scenario,
+                        &inventory,
+                        output.as_deref(),
+                        json,
+                    ) {
+                        eprintln!("{error}");
+                        std::process::exit(error.exit_code());
+                    }
+                } else if live {
+                    if inventory.is_some() {
+                        anyhow::bail!("--live does not accept --inventory");
+                    }
+                    if let Err(error) = lumi_tester::scenario::live::run_live(
+                        &scenario,
+                        output.as_deref(),
+                        json,
+                    ).await {
+                        eprintln!("{error}");
+                        std::process::exit(error.exit_code());
+                    }
+                } else {
+                    anyhow::bail!("choose exactly one run mode: --simulate or --live");
                 }
             }
-            ScenarioCommands::Schema { kind, json: _ } => lumi_tester::scenario::cli::print_schema(&kind)?,
+            ScenarioCommands::Schema { kind, version, json: _ } => {
+                lumi_tester::scenario::cli::print_schema_for_version(&kind, &version)?
+            }
         },
 
         Commands::Plan { command } => match command {

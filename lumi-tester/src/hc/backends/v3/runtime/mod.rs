@@ -110,6 +110,7 @@ impl V3Runtime {
             V3Command::HcGetEntities => self.discover().await,
             V3Command::HcGetState(params) => self.get_state(params).await,
             V3Command::HcControl(params) => self.control(params).await,
+            V3Command::HcDispatch(params) => self.dispatch(&params).await,
             V3Command::HcWaitState(params) => self.wait_state(params).await,
             V3Command::WsSubscribe(params) => self.subscribe(params).await,
             V3Command::WsExpect(params) => self.expect(params).await,
@@ -213,6 +214,27 @@ impl V3Runtime {
             response.required_evidence,
             normalized,
         ))
+    }
+
+    async fn dispatch(&mut self, params: &V3StateParams) -> std::result::Result<V3Result, V3Result> {
+        let id = parse_id(&params.entity).map_err(|error| invalid_result(error))?;
+        let changes = params
+            .state
+            .iter()
+            .map(|value| {
+                Ok(http::ControlChange {
+                    idx: value.idx,
+                    value: serde_json::to_value(&value.value)
+                        .map_err(|error| V3Result::error(V3Category::InvalidPayload, error.to_string(), EvidenceTier::RealE2e))?,
+                })
+            })
+            .collect::<std::result::Result<Vec<_>, V3Result>>()?;
+        let response = self
+            .http
+            .dispatch(&id, &changes)
+            .await
+            .map_err(|error| http_result(error))?;
+        Ok(dispatch_result(params, response))
     }
 
     async fn wait_state(&mut self, params: &V3StateParams) -> std::result::Result<V3Result, V3Result> {
@@ -480,6 +502,48 @@ impl V3Runtime {
     }
 }
 
+fn dispatch_result(
+    params: &V3StateParams,
+    response: http::ControlDispatchResponse,
+) -> V3Result {
+    let response_status = response.body.get("status").and_then(Value::as_bool);
+    let normalized = json!({ "response": response.body });
+    let action = json!({
+        "operation": "control_dispatch",
+        "entity": params.entity,
+        "changes": params.state.iter().map(|change| json!({ "idx": change.idx, "value": change.value })).collect::<Vec<_>>(),
+    });
+    let (status, message, assertion) = match response_status {
+        Some(true) => (
+            V3Status::Passed,
+            "control dispatch response accepted".to_string(),
+            Some(json!({ "accepted": true })),
+        ),
+        Some(false) => (
+            V3Status::Failed,
+            "control dispatch response returned status=false".to_string(),
+            Some(json!({ "accepted": false })),
+        ),
+        None => (
+            V3Status::Error,
+            "control dispatch response requires boolean status".to_string(),
+            None,
+        ),
+    };
+    V3Result {
+        status,
+        category: V3Category::ControlDispatch,
+        message,
+        retry_count: 0,
+        evidence_tier: EvidenceTier::RealE2e,
+        action: Some(action),
+        readback: None,
+        assertion,
+        evidence: vec![response.evidence.request, response.evidence.response],
+        normalized: Some(normalized),
+    }
+}
+
 fn log_failure(file: &types::V3LogFile, message: &str) -> Value {
     serde_json::json!({
         "name": file.name,
@@ -685,6 +749,44 @@ mod log_tests {
     use crate::hc::backends::v3::runtime::types::{V3GetLogParams, V3LogFile};
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn dispatch_result_keeps_acceptance_separate_from_readback() {
+        let evidence = http::HttpCallEvidence {
+            request: evidence::EvidenceRecord {
+                kind: "http_request".into(),
+                payload: "POST /control".into(),
+                bytes: 13,
+                redacted: false,
+                truncated: false,
+            },
+            response: evidence::EvidenceRecord {
+                kind: "http_response".into(),
+                payload: r#"{"status":true}"#.into(),
+                bytes: 15,
+                redacted: false,
+                truncated: false,
+            },
+        };
+        let result = dispatch_result(
+            &V3StateParams {
+                entity: "42".into(),
+                state: vec![types::V3IndexedValue {
+                    idx: 0,
+                    value: serde_yaml::from_str("true").unwrap(),
+                }],
+            },
+            http::ControlDispatchResponse {
+                body: json!({ "status": true }),
+                evidence,
+            },
+        );
+
+        assert_eq!(result.status, V3Status::Passed);
+        assert!(result.readback.is_none());
+        assert_eq!(result.normalized.unwrap()["response"]["status"], true);
+        assert_eq!(result.evidence.len(), 2);
+    }
 
     const TEST_PROFILE: &str = r#"
 implementation: lumi_iot_v3_home_controller

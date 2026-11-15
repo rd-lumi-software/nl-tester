@@ -8,8 +8,9 @@ use crate::scenario::result::{
 use crate::scenario::{
     compile_scope, load_scenario_bundle, run_cases, Actor, CapabilityMapping, CapabilityValueType,
     CaseAdapter, CaseSpec, CompiledEvidencePoint, CompiledExpectation, HcCapabilityRegistry,
-    HcGetLogTransport, HcLogCollector, RawArtifactStore, RawStreamCollector, RequirementStatus,
-    RuntimeOperation, TargetPreparationStatus, WorkloadValue,
+    HcGetLogTransport, HcLogCollector, OperationAttribution, OperationExecution, RawArtifactStore,
+    RawStreamCollector, RequirementStatus, RuntimeOperation, TargetPreparationStatus,
+    WorkloadValue,
 };
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -224,8 +225,9 @@ impl SimulatedCaseAdapter {
     }
 }
 
+#[async_trait::async_trait]
 impl CaseAdapter for SimulatedCaseAdapter {
-    fn read_baseline(&mut self, target_id: &str) -> Result<BTreeMap<String, String>, String> {
+    async fn read_baseline(&mut self, target_id: &str) -> Result<BTreeMap<String, String>, String> {
         let baseline = self
             .targets
             .get(target_id)
@@ -255,7 +257,7 @@ impl CaseAdapter for SimulatedCaseAdapter {
         ]))
     }
 
-    fn execute(
+    async fn execute(
         &mut self,
         target_id: &str,
         operation: &RuntimeOperation,
@@ -377,7 +379,78 @@ impl CaseAdapter for SimulatedCaseAdapter {
         )]))
     }
 
-    fn restore(
+    async fn execute_with_evidence(
+        &mut self,
+        target_id: &str,
+        operation: &RuntimeOperation,
+        available_values: &BTreeMap<String, String>,
+    ) -> Result<OperationExecution, String> {
+        let http_start = self.case_http_refs.len();
+        let event_start = self.case_event_refs.len();
+        let api_start = self.case_api_refs.len();
+        let outputs = self.execute(target_id, operation, available_values).await?;
+        let raw_refs = self.case_http_refs[http_start..]
+            .iter()
+            .chain(self.case_event_refs[event_start..].iter())
+            .chain(self.case_api_refs[api_start..].iter())
+            .cloned()
+            .collect();
+        Ok(OperationExecution {
+            outputs,
+            output_source: Some("mock.hc.api".into()),
+            raw_refs,
+        })
+    }
+
+    async fn read_final_state(
+        &mut self,
+        target_id: &str,
+        _baseline: &BTreeMap<String, String>,
+        _values: &BTreeMap<String, String>,
+    ) -> Result<Option<OperationExecution>, String> {
+        let target = self
+            .targets
+            .get(target_id)
+            .ok_or_else(|| "target is not present in simulation inventory".to_owned())?;
+        let state_vector = target.state_vector.clone();
+        let value = state_vector
+            .get(target.state_vector_index)
+            .and_then(Value::as_bool)
+            .ok_or_else(|| "mapped final state is missing or not boolean".to_owned())?;
+        let raw_ref = format!("raw/http/final-state/case-{:04}.json", self.case_sequence);
+        self.write_json(
+            &raw_ref,
+            &json!({
+                "simulated": true,
+                "source": "mock.hc.api",
+                "entityId": target_id,
+                "stateVector": state_vector,
+                "value": value,
+                "capturedAtMs": self.virtual_now_ms
+            }),
+        );
+        self.case_api_refs.push(raw_ref.clone());
+        self.timeline.push(json!({
+            "event": "capture_final_state",
+            "targetId": target_id,
+            "value": value,
+            "source": "mock.hc.api",
+            "simulated": true,
+            "actualAtMs": self.virtual_now_ms,
+            "rawRef": raw_ref
+        }));
+        Ok(Some(OperationExecution {
+            outputs: BTreeMap::from([("current.power".into(), value.to_string())]),
+            output_source: Some("mock.hc.api".into()),
+            raw_refs: vec![raw_ref],
+        }))
+    }
+
+    fn expected_final_state_outputs(&self) -> Vec<String> {
+        vec!["current.power".into()]
+    }
+
+    async fn restore(
         &mut self,
         target_id: &str,
         baseline: &BTreeMap<String, String>,
@@ -453,15 +526,14 @@ impl CaseAdapter for SimulatedCaseAdapter {
         }
     }
 
-    fn finalize(
+    async fn finalize(
         &mut self,
         _target_id: &str,
         _variant_id: &str,
         _cycle: u32,
     ) -> (Vec<ExpectationResult>, Vec<EvidenceItemResult>) {
-        let after_log = self
-            .capture_log(&format!("case-{:04}-after-cleanup", self.case_sequence))
-            .ok();
+        let after_log = self.capture_log(&format!("case-{:04}-after-cleanup", self.case_sequence));
+        let log_capture_error = after_log.as_ref().err().cloned();
         let deadline = self.virtual_now_ms;
         let expectations = self
             .template_expectations
@@ -546,7 +618,7 @@ impl CaseAdapter for SimulatedCaseAdapter {
                 deadline,
             )))
             .collect::<Vec<_>>();
-        let log_capture_complete = after_log.is_some() && self.case_log_refs.len() >= 2;
+        let log_capture_complete = after_log.is_ok() && self.case_log_refs.len() >= 2;
         let evidence = self
             .template_evidence
             .iter()
@@ -559,11 +631,22 @@ impl CaseAdapter for SimulatedCaseAdapter {
                     "raw-log" if log_capture_complete => self.case_log_refs.clone(),
                     _ => Vec::new(),
                 };
-                evidence_item(
-                    &compiled.spec.id,
-                    compiled.source.as_deref().unwrap_or(&compiled.spec.kind),
-                    raw_refs,
-                )
+                let source = match compiled.spec.kind.as_str() {
+                    "api-state" => "mock.hc.api",
+                    "command-request-response" => "mock.hc.http",
+                    "raw-event-stream" => "mock.hc.websocket.text",
+                    "raw-log" => "mock.hc.get_log",
+                    _ => "mock.unsupported",
+                };
+                let mut item = evidence_item(&compiled.spec.id, source, raw_refs);
+                if compiled.spec.kind == "raw-log" {
+                    if let Some(error) = &log_capture_error {
+                        item.status = EvidenceStatus::Error;
+                        item.coverage_complete = false;
+                        item.error = Some(error.clone());
+                    }
+                }
+                item
             })
             .collect();
         (expectations, evidence)
@@ -830,6 +913,17 @@ pub fn run_simulated(
                     runtime_operations.push(RuntimeOperation {
                         id: operation_id.clone(),
                         requires: vec!["baseline.power".into()],
+                        dispatch_at_ms: planned_at_ms,
+                        expected_outputs: vec!["current.power".into()],
+                        attribution: Some(OperationAttribution {
+                            core_step_id: "hc.dispatches-command".into(),
+                            implementation: "mock.hc.switch.set_power".into(),
+                            command_index: 0,
+                            resolved_inputs: BTreeMap::from([
+                                ("desiredState".into(), json!(desired)),
+                                ("intervalMs".into(), json!(variant.interval_ms)),
+                            ]),
+                        }),
                     });
                     operations.insert(
                         operation_id,
@@ -853,6 +947,13 @@ pub fn run_simulated(
                     target_id: target_id.clone(),
                     variant_id: variant.id.clone(),
                     cycle,
+                    core_id: Some(bundle.template.id.clone()),
+                    core_version: Some(bundle.template.version.clone()),
+                    matrix_values: BTreeMap::from([
+                        ("targetId".into(), json!(target_id)),
+                        ("variantId".into(), json!(variant.id)),
+                        ("cycle".into(), json!(cycle)),
+                    ]),
                     operations: runtime_operations,
                 });
                 planned_at_ms = planned_at_ms.saturating_add(bundle.scenario.timeouts.observe_ms);

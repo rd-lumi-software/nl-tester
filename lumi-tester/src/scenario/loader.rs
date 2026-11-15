@@ -1,3 +1,4 @@
+use crate::scenario::contract_v2::*;
 use crate::scenario::types::*;
 use serde::de::DeserializeOwned;
 use serde_yaml::Value;
@@ -52,6 +53,63 @@ pub struct ScenarioBundle {
     pub profile: EnvironmentProfile,
 }
 
+pub fn load_scenario_bundle_v2(path: &Path) -> Result<ContractBundleV2, ScenarioLoadError> {
+    let scenario_path = absolute_from_cwd(path);
+    let scenario: ScenarioContractV2 = read_yaml(&scenario_path, "scenario")?;
+    validate_contract_v2_header(
+        &scenario.schema_version,
+        &scenario.kind,
+        "scenario",
+        &scenario_path,
+        DocumentKind::ScenarioConfig,
+    )?;
+    require_text("scenario.id", &scenario.id)?;
+    require_text("scenario.templateVersion", &scenario.template_version)?;
+    require_text("scenario.targets.capability", &scenario.targets.capability)?;
+
+    let template_path = resolve_ref(&scenario_path, &scenario.template);
+    let profile_path = resolve_ref(&scenario_path, &scenario.profile);
+    let template: TemplateContractV2 = read_yaml(&template_path, "template")?;
+    validate_contract_v2_header(
+        &template.schema_version,
+        &template.kind,
+        "template",
+        &template_path,
+        DocumentKind::BusinessTemplate,
+    )?;
+    require_text("template.id", &template.id)?;
+    require_text("template.version", &template.version)?;
+    if template.version != scenario.template_version {
+        return Err(ScenarioLoadError::TemplateVersionMismatch {
+            expected: scenario.template_version,
+            actual: template.version,
+        });
+    }
+
+    let mut profile: EnvironmentProfileContractV2 = read_yaml(&profile_path, "profile")?;
+    validate_contract_v2_header(
+        &profile.schema_version,
+        &profile.kind,
+        "profile",
+        &profile_path,
+        DocumentKind::EnvironmentProfile,
+    )?;
+    validate_contract_v2_profile(&mut profile, &profile_path)?;
+
+    Ok(ContractBundleV2 {
+        scenario_path,
+        template_path,
+        profile_path,
+        scenario,
+        template,
+        profile,
+    })
+}
+
+pub fn scenario_schema_version(path: &Path) -> Result<String, ScenarioLoadError> {
+    read_schema_version(&absolute_from_cwd(path), "scenario")
+}
+
 pub fn load_scenario_bundle(path: &Path) -> Result<ScenarioBundle, ScenarioLoadError> {
     load_scenario_bundle_with_expected_version(path, None)
 }
@@ -61,6 +119,13 @@ pub fn load_scenario_bundle_with_expected_version(
     expected_version: Option<&str>,
 ) -> Result<ScenarioBundle, ScenarioLoadError> {
     let scenario_path = absolute_from_cwd(path);
+    let declared_version = read_schema_version(&scenario_path, "scenario")?;
+    if declared_version != SCHEMA_VERSION {
+        return invalid(
+            "scenario.schemaVersion",
+            "only reusable-test/v1alpha1 is executable; v2alpha1 supports static validate/list only and is not supported by scenario run",
+        );
+    }
     let scenario: ScenarioDocument = read_yaml(&scenario_path, "scenario")?;
     validate_header(
         &scenario.schema_version,
@@ -111,6 +176,97 @@ pub fn load_scenario_bundle_with_expected_version(
         scenario,
         profile,
     })
+}
+
+fn validate_contract_v2_header(
+    actual_version: &str,
+    actual_kind: &DocumentKind,
+    label: &'static str,
+    path: &Path,
+    expected_kind: DocumentKind,
+) -> Result<(), ScenarioLoadError> {
+    if actual_version != CONTRACT_V2_SCHEMA_VERSION {
+        return Err(ScenarioLoadError::SchemaVersion {
+            kind: label,
+            path: path.to_path_buf(),
+            expected: CONTRACT_V2_SCHEMA_VERSION,
+        });
+    }
+    if *actual_kind != expected_kind {
+        return Err(ScenarioLoadError::DocumentKind {
+            kind: label,
+            path: path.to_path_buf(),
+        });
+    }
+    Ok(())
+}
+
+fn read_schema_version(path: &Path, kind: &'static str) -> Result<String, ScenarioLoadError> {
+    let source = fs::read_to_string(path).map_err(|source| ScenarioLoadError::ReadDocument {
+        kind,
+        path: path.to_path_buf(),
+        source,
+    })?;
+    let value: Value =
+        serde_yaml::from_str(&source).map_err(|source| ScenarioLoadError::ParseDocument {
+            kind,
+            path: path.to_path_buf(),
+            source,
+        })?;
+    value
+        .get("schemaVersion")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| ScenarioLoadError::InvalidField {
+            field: "scenario.schemaVersion".into(),
+            reason: "must be a string version identifier".into(),
+        })
+}
+
+fn validate_contract_v2_profile(
+    profile: &mut EnvironmentProfileContractV2,
+    path: &Path,
+) -> Result<(), ScenarioLoadError> {
+    if profile.environments.is_empty() {
+        return invalid(
+            "profile.environments",
+            "must define at least one actor environment",
+        );
+    }
+    for (actor, environment) in &mut profile.environments {
+        require_text(
+            &format!("profile.environments.{}.adapter", actor.as_str()),
+            &environment.adapter,
+        )?;
+        for (name, reference) in &mut environment.credential_refs {
+            require_text(
+                &format!("profile.environments.{}.credentialRefs key", actor.as_str()),
+                name,
+            )?;
+            if reference.as_os_str().is_empty() {
+                return invalid(
+                    &format!(
+                        "profile.environments.{}.credentialRefs.{name}",
+                        actor.as_str()
+                    ),
+                    "reference path must not be empty",
+                );
+            }
+            if !reference.is_absolute() {
+                *reference = path.parent().unwrap_or(Path::new(".")).join(&*reference);
+            }
+            if !reference.is_file() {
+                return invalid(
+                    &format!(
+                        "profile.environments.{}.credentialRefs.{name}",
+                        actor.as_str()
+                    ),
+                    "referenced file does not exist",
+                );
+            }
+        }
+    }
+    Ok(())
 }
 
 pub fn parse_scenario(source: &str, path: &Path) -> Result<ScenarioDocument, ScenarioLoadError> {
@@ -384,6 +540,40 @@ fn validate_profile(profile: &EnvironmentProfile, path: &Path) -> Result<(), Sce
         return invalid("profile.hc.websocket.url", "must use ws or wss");
     }
     let ssh = &profile.hc.ssh;
+    match profile.hc.adapter.as_str() {
+        "simulated" => {}
+        "lumi-iot-v3" => {
+            if profile.hc.capability_mappings.is_empty() {
+                return invalid(
+                    "profile.hc.capabilityMappings",
+                    "live adapter requires an explicit protocol/model capability mapping",
+                );
+            }
+        }
+        _ => {
+            return invalid(
+                "profile.hc.adapter",
+                "supported values are simulated and lumi-iot-v3",
+            )
+        }
+    }
+    for mapping in &profile.hc.capability_mappings {
+        if mapping.capability.trim().is_empty()
+            || mapping.protocol.trim().is_empty()
+            || mapping.source.trim().is_empty()
+            || mapping.cell_model_id.parse::<u64>().is_err()
+            || mapping.allowed_values.is_empty()
+            || mapping
+                .allowed_values
+                .iter()
+                .any(|value| !value.is_boolean())
+        {
+            return invalid(
+                "profile.hc.capabilityMappings",
+                "mapping needs an explicit capability, decimal model ID, source, and boolean domain",
+            );
+        }
+    }
     require_text("profile.hc.ssh.host", &ssh.host)?;
     require_text("profile.hc.ssh.user", &ssh.user)?;
     if ssh.port == 0 {

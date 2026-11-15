@@ -83,6 +83,18 @@ impl V3HcProtocolBackend {
         }
     }
 
+    /// Map an explicit dispatch-only request without selecting the legacy
+    /// readback-coupled `hcControl` command.
+    pub fn map_dispatch_command(
+        entity: impl Into<String>,
+        updates: &[HcStateUpdate],
+    ) -> Result<V3Command, String> {
+        Ok(V3Command::HcDispatch(V3StateParams {
+            entity: entity.into(),
+            state: map_updates(updates)?,
+        }))
+    }
+
     fn build_runtime(&mut self, context: &TestContext) -> Result<V3Runtime, String> {
         let source_path = self
             .config
@@ -188,6 +200,30 @@ impl HcProtocolBackend for V3HcProtocolBackend {
         let mut translated = translate_v3_result(result);
         translated.observation = observation_for(command, translated.normalized.as_ref());
         translated
+    }
+
+    fn dispatch_control(
+        &mut self,
+        entity: &str,
+        updates: &[HcStateUpdate],
+        _scope: &HcExecutionScope,
+    ) -> HcBackendResult {
+        let Some(runtime) = self.runtime.as_mut() else {
+            return HcBackendResult::blocked(
+                "no_lab",
+                "real HC execution is unavailable in this session",
+            )
+            .with_evidence_tier(HcEvidenceTier::RealPreflight);
+        };
+        let command = match Self::map_dispatch_command(entity, updates) {
+            Ok(command) => command,
+            Err(message) => {
+                return HcBackendResult::error("invalid_payload", message)
+                    .with_evidence_tier(HcEvidenceTier::RealE2e)
+            }
+        };
+        let result = block_on_runtime(runtime.execute(&command));
+        translate_v3_result(result)
     }
 
     fn close(&mut self, _context: &TestContext) -> HcBackendResult {

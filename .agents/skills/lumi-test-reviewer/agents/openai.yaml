@@ -1,0 +1,6 @@
+interface:
+  display_name: "Lumi Test Reviewer"
+  short_description: "Review Lumi results and device-control evidence"
+  default_prompt: "Use $lumi-test-reviewer to review this run's results and evidence offline, trace supported device-control stages, and report expectation support, restore evidence, ambiguities and missing data without rerunning or modifying the test."
+policy:
+  allow_implicit_invocation: true

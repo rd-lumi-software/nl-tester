@@ -53,7 +53,7 @@ impl Actor {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "lowercase")]
 pub enum ExecutionKind {
     Act,
@@ -372,14 +372,14 @@ pub struct OutputSpec {
     pub resume: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct EnvironmentProfile {
     pub schema_version: String,
     pub kind: DocumentKind,
     pub hc: HcEnvironment,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct HcEnvironment {
     pub adapter: String,
@@ -387,6 +387,27 @@ pub struct HcEnvironment {
     pub websocket: WebSocketEndpoint,
     pub ssh: SshProfile,
     pub logs: BTreeMap<String, PathBuf>,
+    #[serde(default)]
+    pub capability_mappings: Vec<CapabilityMapping>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct CapabilityMapping {
+    pub capability: String,
+    pub protocol: String,
+    pub cell_model_id: String,
+    pub input_idx: u64,
+    pub state_vector_index: u64,
+    pub value_type: CapabilityValueType,
+    pub allowed_values: Vec<serde_json::Value>,
+    pub source: String,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum CapabilityValueType {
+    Boolean,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -398,21 +419,4 @@ pub struct HttpEndpoint {
 pub struct WebSocketEndpoint {
     pub url: String,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct SshProfile {
-    pub host: String,
-    pub port: u16,
-    pub user: String,
-    pub private_key_file: PathBuf,
-    pub passphrase_file: PathBuf,
-    pub host_key_policy: HostKeyPolicy,
-    #[serde(default)]
-    pub known_hosts_file: Option<PathBuf>,
-}
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-pub enum HostKeyPolicy {
-    Strict,
-    LabAcceptPresentedKey,
-}
+pub use crate::hc::backends::v3::runtime::ssh::{HostKeyPolicy, SshProfile};

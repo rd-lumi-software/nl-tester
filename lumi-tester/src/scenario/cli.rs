@@ -1,12 +1,35 @@
 use crate::scenario::{
-    compile_scope, load_scenario_bundle, lumi_hc_v3_pilot_registry, schema::SchemaKind,
-    DependencyResolution,
+    compile_contract_v2, compile_scope, load_scenario_bundle, load_scenario_bundle_v2,
+    lumi_hc_v3_pilot_registry, scenario_schema_version,
+    schema::{SchemaKind, SchemaVersion},
+    DependencyResolution, CONTRACT_V2_SCHEMA_VERSION,
 };
 use anyhow::{Context, Result};
 use serde_json::json;
 use std::path::Path;
 
 pub fn validate(path: &Path, as_json: bool) -> Result<()> {
+    if scenario_schema_version(path)? == CONTRACT_V2_SCHEMA_VERSION {
+        let bundle = load_scenario_bundle_v2(path)?;
+        let plan = compile_contract_v2(&bundle)?;
+        let report = json!({
+            "valid": true,
+            "schemaVersion": CONTRACT_V2_SCHEMA_VERSION,
+            "scenario": bundle.scenario.id,
+            "template": {"id": bundle.template.id, "version": bundle.template.version},
+            "scope": plan.scope.as_str(),
+            "capability": plan.capability,
+            "staticContractCompiled": true,
+            "runtimeSupported": false,
+            "deviceConnectionOpened": false,
+        });
+        if as_json {
+            println!("{}", serde_json::to_string_pretty(&report)?);
+        } else {
+            println!("v2alpha1 contract is valid for static inspection; runtime is not supported.");
+        }
+        return Ok(());
+    }
     let result = load_scenario_bundle(path);
     match result {
         Ok(bundle) => {
@@ -32,6 +55,95 @@ pub fn validate(path: &Path, as_json: bool) -> Result<()> {
 }
 
 pub fn list(path: &Path, as_json: bool) -> Result<()> {
+    if scenario_schema_version(path)? == CONTRACT_V2_SCHEMA_VERSION {
+        let bundle = load_scenario_bundle_v2(path)?;
+        let plan = compile_contract_v2(&bundle)?;
+        let bindings = plan
+            .bindings
+            .iter()
+            .map(|binding| {
+                json!({
+                    "actor": binding.key.actor.as_str(),
+                    "execution": binding.key.execution.as_str(),
+                    "action": binding.key.action,
+                    "coreStepIds": binding.core_step_ids,
+                    "prerequisites": binding.prerequisites,
+                    "commandCount": binding.command_count,
+                    "helperCalls": binding.helper_calls,
+                    "observationSources": binding.observation_sources,
+                })
+            })
+            .collect::<Vec<_>>();
+        let scope = &plan.scope;
+        let core_steps = bundle
+            .template
+            .flow
+            .iter()
+            .flat_map(|(actor, steps)| {
+                steps.iter().map(move |step| {
+                    let in_scope = match scope {
+                        crate::scenario::Scope::FullProduct => true,
+                        crate::scenario::Scope::HcOnly => actor == &crate::scenario::Actor::Hc,
+                        crate::scenario::Scope::AppOnly => actor == &crate::scenario::Actor::App,
+                    };
+                    json!({
+                        "id": step.id,
+                        "actor": actor.as_str(),
+                        "execution": step.execution.as_str(),
+                        "action": step.action,
+                        "status": if in_scope { "in_scope" } else { "outside_scope" },
+                        "after": step.after,
+                        "requires": step.requires,
+                        "inputs": step.inputs,
+                        "outputs": step.outputs,
+                        "when": step.when,
+                        "forEach": step.for_each,
+                    })
+                })
+            })
+            .collect::<Vec<_>>();
+        let report = json!({
+            "scenario": bundle.scenario.id,
+            "schemaVersion": CONTRACT_V2_SCHEMA_VERSION,
+            "template": {"id": bundle.template.id, "version": bundle.template.version},
+            "scope": plan.scope.as_str(),
+            "capability": plan.capability,
+            "targetsBound": false,
+            "targetBinding": {
+                "status": "not_bound",
+                "allowlist": bundle.scenario.targets.allowlist,
+                "requiresFreshDiscovery": true,
+            },
+            "casePlan": {
+                "matrixCombinationCount": plan.matrix_combination_count,
+                "variantCount": plan.variant_count,
+                "cycles": plan.cycles,
+                "casesPerTarget": plan.cases_per_target,
+                "totalCaseCount": plan.total_case_count,
+                "workloadControlUpperBoundPerCase": plan.workload_control_upper_bound_per_case,
+                "workloadControlUpperBoundPerTarget": plan.workload_control_upper_bound_per_target,
+                "cleanupControlCountPerTarget": plan.cleanup_control_count_per_target,
+            },
+            "unsupportedCapabilities": plan.unsupported_capabilities,
+            "executionPlan": {
+                "runtimeSupported": plan.runtime_supported,
+                "entrypoint": {
+                    "scope": plan.entrypoint.scope.as_str(),
+                    "capability": plan.entrypoint.capability,
+                    "actor": plan.entrypoint.actor.as_str(),
+                    "execution": plan.entrypoint.execution.as_str(),
+                    "action": plan.entrypoint.action,
+                },
+                "bindings": bindings,
+                "coreSteps": core_steps,
+                "outsideScopeStepIds": plan.outside_scope_step_ids,
+            },
+            "note": "case counts and bindings are planned offline; targets remain unbound and runtime execution is unsupported"
+        });
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        let _ = as_json;
+        return Ok(());
+    }
     let bundle = load_scenario_bundle(path)?;
     let plan = compile_scope(
         &bundle.template,
@@ -154,11 +266,23 @@ pub fn print_schema(kind: &str) -> Result<()> {
     Ok(())
 }
 
+pub fn print_schema_for_version(kind: &str, version: &str) -> Result<()> {
+    let kind = SchemaKind::parse(kind)?;
+    let version = SchemaVersion::parse(version)?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&kind.json_for_version(version)?)?
+    );
+    Ok(())
+}
+
 pub fn validate_schema_files() -> Result<()> {
     for kind in ["template", "scenario", "profile"] {
-        SchemaKind::parse(kind)?
-            .json()
-            .with_context(|| format!("loading {kind} schema"))?;
+        let kind = SchemaKind::parse(kind)?;
+        for version in [SchemaVersion::V1Alpha1, SchemaVersion::V2Alpha1] {
+            kind.json_for_version(version)
+                .with_context(|| format!("loading {kind:?} {version:?} schema"))?;
+        }
     }
     Ok(())
 }

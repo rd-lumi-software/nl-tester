@@ -1,0 +1,66 @@
+schemaVersion: reusable-test/v2alpha1
+kind: business-template
+id: reusable-switch
+version: "1.0.0"
+parameters:
+  targetName: string
+  targetId: decimal-id
+  desiredState: boolean
+  screen: string
+  mode:
+    kind: enum
+    values: [on, off]
+  targetNames:
+    kind: list
+    items: string
+  options:
+    kind: object
+    properties:
+      retries: number
+      enabled: boolean
+    required: [enabled]
+flow:
+  App:
+    - id: app.set-power
+      execution: act
+      action: power.set
+      inputs:
+        target: {from: parameter, name: targetName}
+        desired: {from: parameter, name: desiredState}
+      outputs: {}
+  HC:
+    - id: hc.read-power
+      execution: read
+      action: power.read
+      inputs:
+        target: {from: parameter, name: targetId}
+      outputs: {state: boolean}
+    - id: hc.set-power
+      execution: act
+      action: power.set
+      after: [hc.read-power]
+      requires: [hc.read-power]
+      inputs:
+        target: {from: parameter, name: targetId}
+        desired: {from: parameter, name: desiredState}
+        previous: {from: output, step: hc.read-power, name: state}
+      outputs: {state: boolean}
+    - id: hc.observe-power
+      execution: observe
+      action: power.observe
+      after: [hc.set-power]
+      inputs:
+        target: {from: parameter, name: targetName}
+      outputs: {}
+expect:
+  HC:
+    - id: state-matches-request
+      assertion: state matches requested value
+      observation:
+        source: hc-state
+        field: value
+      predicate:
+        operator: equals
+        expected: {from: parameter, name: desiredState}
+evidencePoints: {}
+supportingFlows: {}

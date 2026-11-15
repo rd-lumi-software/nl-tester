@@ -1,0 +1,83 @@
+schemaVersion: reusable-test/v2alpha1
+kind: environment-profile
+environments:
+  App:
+    adapter: android
+  HC:
+    adapter: lumi-iot-v3
+    credentialRefs:
+      sshKey: fake-key-reference.txt
+helpers:
+  focus-target:
+    inputs:
+      target: string
+    outputs: {}
+    steps:
+      - command:
+          wait: 1
+implementations:
+  - actor: App
+    execution: act
+    action: power.set
+    inputs:
+      target: string
+      desired: boolean
+    outputs: {}
+    steps:
+      - command:
+          tap:
+            text: {from: input, name: target}
+      - call:
+          helper: focus-target
+          inputs:
+            target: {from: input, name: target}
+  - actor: HC
+    execution: read
+    action: power.read
+    inputs:
+      target: decimal-id
+    outputs:
+      state: boolean
+    steps:
+      - command:
+          hcGetState:
+            entity: {from: input, name: target}
+        capture:
+          state: {from: command, pointer: /0/value}
+  - actor: HC
+    execution: act
+    action: power.set
+    inputs:
+      target: decimal-id
+      desired: boolean
+      previous: boolean
+    outputs:
+      state: boolean
+    steps:
+      - command:
+          hcControl:
+            entity: {from: input, name: target}
+            state:
+              - idx: 0
+                value: {from: input, name: desired}
+            mode: dispatch-only
+        capture:
+          state: {from: command, pointer: /0/value}
+  - actor: HC
+    execution: observe
+    action: power.observe
+    inputs:
+      target: string
+    outputs: {}
+    observationSources: [hc-state]
+observationSources:
+  hc-state:
+    actor: HC
+    fields:
+      value: boolean
+scopeEntrypoints:
+  - scope: hc-only
+    capability: switch.power
+    actor: HC
+    execution: act
+    action: power.set

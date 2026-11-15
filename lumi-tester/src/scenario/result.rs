@@ -23,14 +23,33 @@ pub enum EvidenceStatus {
 pub enum OperationStatus {
     Completed,
     Error,
+    Missing,
     NotRun,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OperationAttribution {
+    pub core_step_id: String,
+    pub implementation: String,
+    pub command_index: usize,
+    pub resolved_inputs: std::collections::BTreeMap<String, serde_json::Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct OperationResult {
     pub id: String,
     pub status: OperationStatus,
     pub reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attribution: Option<OperationAttribution>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub outputs: std::collections::BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_source: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub raw_refs: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

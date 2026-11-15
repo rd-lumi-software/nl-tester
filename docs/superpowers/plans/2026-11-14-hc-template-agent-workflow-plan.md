@@ -1,7 +1,7 @@
 # Kế hoạch template test HC và phân vai agent
 
 Ngày: 2026-11-14
-Trạng thái: **v1.2 — Phase 1–3 hoàn tất trên fixture/local simulator; Phase 4 chưa bắt đầu**
+Trạng thái: **v1.5 — cập nhật 2026-11-15: 3.6-A–F đã triển khai/kiểm tra offline; handoff HC thật chưa bắt đầu**
 Project: `D:\Lumi-projects\nl-tester`
 
 ## 1. Mục tiêu
@@ -11,17 +11,26 @@ model thấp gọi Lumi Tester để thực thi, và model cao review result/evi
 chạy. Template được thiết kế một lần và quản lý phiên bản; không sinh lại chỉ vì
 chuyển sang một HC khác.
 
-Tài liệu này lưu yêu cầu, các phase và lịch sử quyết định. Thiết kế rút gọn hiện
-hành nằm tại `docs/examples/hc-template-workflow/DESIGN.md`; kế hoạch triển khai
-runtime nằm tại `2026-11-14-reusable-scenario-pilot.md` trong cùng thư mục plan.
-YAML ví dụ được CLI hỗ trợ cho validate/list/schema và `scenario run --simulate`.
-Chưa xác minh chạy scenario trên HC thật. Việc cập nhật tài liệu không khởi động
+Tài liệu này lưu yêu cầu, các phase và lịch sử quyết định. Trạng thái triển khai
+hiện hành nằm tại `docs/examples/hc-template-workflow/README.md` và
+`CAPABILITY-GAPS.md`; kế hoạch chi tiết 3.6 ở
+`2026-11-14-reusable-scenario-pilot.md`. CLI validate/list hỗ trợ v1/v2; v2 chỉ
+kiểm tra tĩnh và không chạy. `scenario run --simulate` dùng v1alpha1 cùng fixture;
+`scenario run --live` có pilot v1alpha1 HC-only, đã test bằng transport local
+tiêm sẵn nhưng chưa xác minh trên HC thật. Việc cập nhật tài liệu không khởi động
 lại chiến dịch test HC đã dừng trước đó.
 
 Các mục thảo luận cũ bên dưới lưu lịch sử. Hợp đồng hiện hành đã hoàn thiện nằm
 tại `docs/examples/hc-template-workflow/PHASE-1-CONTRACT.md`, bảng thiếu hụt tại
 `CAPABILITY-GAPS.md` và ma trận On/Off tại `PHASE-2-ON-OFF.md` cùng thư mục.
 Những tài liệu này ưu tiên khi các đoạn lịch sử khác với quyết định mới nhất.
+
+**Quyết định thiết kế lịch sử 2026-11-15:** mục 2.3 bên dưới và DESIGN.md là hướng thiết kế mới,
+thay phần binding chủ yếu trong Rust của hợp đồng baseline. Profile chứa thư viện
+action/read/observe bằng command YAML; core giữ nghiệp vụ; scenario giữ dữ liệu
+và ma trận. Các example v1alpha1 vẫn là baseline executable local/mock, không
+được tự thêm field mới rồi báo hợp lệ. Kết quả thực thi 3.6 mới nhất nằm trong
+runtime plan; các đoạn trạng thái cũ bên dưới được giữ lại làm lịch sử.
 
 ## 2. Những mong muốn đã xác định
 
@@ -83,6 +92,27 @@ Các quyết định này thay thế đề xuất cách ly/dừng/retry của b�
 - Mục tiêu dài hạn là test E2E toàn sản phẩm hoặc chọn test riêng một thành phần,
   có kết quả/evidence theo thành phần để hỗ trợ khoanh vùng vấn đề.
 
+### 2.3. Thư viện implementation YAML và nhiều kịch bản — 2026-11-15
+
+- Mục tiêu dài hạn: xác nhận cùng thiết bị được tích hợp/điều khiển đúng trên
+  nhiều màn App và đối chiếu HC; agent thiết kế được thêm luồng và ma trận bằng
+  YAML từ thư viện khả năng có sẵn, không sửa Rust cho từng màn/kịch bản.
+- Core giữ flow App/HC/Device, id/after/requires, act/read/observe, expect,
+  evidencePoints và supportingFlows. Thêm core/version khi trình tự hoặc kỳ vọng
+  nghiệp vụ thay đổi; đổi target/màn/timing không tự sinh core mới.
+- Profile giữ môi trường và thư viện implementation nhận/trả dữ liệu có kiểu,
+  dùng command Lumi Tester. Thao tác App/selector và cách ghép command nằm trong
+  profile. Mapping HC và liên kết identity App–HC phải có nguồn xác nhận.
+- Scenario chọn target, scope, parameters/ma trận, variants/cycles/timing/policy.
+  Một file có thể chứa nhiều tổ hợp; không bắt buộc file riêng theo từng màn.
+- Không bắt buộc binding.yaml/flow YAML cũ/file sinh trung gian. Resolve trong
+  bộ nhớ; tái sử dụng command/parser/driver/backend, scheduler và evidence.
+- Code cung cấp engine generic; thêm command/parser/kiểu đánh giá chỉ khi các
+  khả năng hiện có không biểu đạt được yêu cầu. Không hardcode controlSurface,
+  dashboard, phòng hoặc switch.power vào cơ chế resolve/ma trận.
+- Giữ v1alpha1 local/mock và legacy flow. Version hợp đồng mở rộng, fixture và
+  regression phải được chốt/kiểm tra trước khi coi bundle mới chạy được.
+
 ## 3. Luồng đề xuất
 
 ```text
@@ -91,15 +121,15 @@ Model cao thiết kế + review template
                   v
        Template có phiên bản
                   |
-       + Dữ liệu HC
-       + Profile kết nối / credential references
-       + Tham số và phạm vi được phép chạy
+       + Profile môi trường / thư viện implementation command YAML
+       + Scenario: target, tham số, ma trận, timing và phạm vi được phép
+       + Discovery mới / mapping có nguồn / credential references
                   |
                   v
 Model thấp gọi Lumi Tester theo giao diện đã quy định
                   |
                   v
-Lumi Tester kiểm tra đầu vào, ghép target và thực thi
+Lumi Tester validate, resolve implementation, ghép target và thực thi
                   |
                   v
           Result + evidence của run
@@ -119,7 +149,8 @@ lần review không tự động cấp quyền điều khiển HC hoặc khởi 
 | Agent thực thi, model thấp | Gọi lệnh thực thi Lumi Tester; ghi nhận lỗi được công cụ trả về và chuyển sang template tiếp theo; bàn giao đường dẫn artifact | Báo cáo lệnh đã gọi, exit code, run ID và result/evidence references |
 | Lumi Tester | Ghép target; điều phối bước test, timing, timeout, baseline và cleanup theo template; capture raw; ghi PASS/FAILED và tiếp tục case sau khi lỗi | Run manifest, result, raw evidence và metadata capture |
 | Agent review, model cao | Đối chiếu kỳ vọng với quan sát; phân biệt lỗi operation, lỗi môi trường, thiếu capture và giả thuyết lỗi sản phẩm | Báo cáo review có dẫn chứng |
-| Adapter/protocol pack | Giao tiếp với từng loại HC; chuẩn hóa dữ liệu và các thao tác được hỗ trợ | Khả năng thực thi chung cho template |
+| Profile implementation | Ghép command thành action/read/observe cho App/HC và môi trường cụ thể | Thư viện YAML tái sử dụng, inputs/outputs và raw refs |
+| Adapter/protocol pack | Cung cấp command/driver/transport/parser và khả năng protocol; không hardcode chuỗi thao tác từng màn | Công cụ thực thi dùng chung |
 | Luồng phát triển công cụ riêng | Bổ sung chức năng runner/adapter còn thiếu sau khi có thiết kế được duyệt | Phiên bản Lumi Tester đáp ứng hợp đồng |
 
 Việc dùng model thấp khả thi khi runner đã xử lý đủ vòng đời test. Chỉ thay đổi
@@ -190,20 +221,22 @@ ma trận Phase 2 đã đồng bộ core/scenario/profile 0.5.0-draft. Phase 3 �
 runtime/schema và CLI mô phỏng cục bộ; không kết nối HC hoặc đọc credential thật.
 
 Chỉ dùng số Phase 1–6 ở mục này cho toàn bộ chương trình. Tài liệu triển khai
-dùng bước 3.1–3.5 bên trong Phase 3, không mở một hệ phase khác.
+dùng bước 3.1–3.6 bên trong Phase 3, không mở một hệ phase khác. Bước 3.6 là
+phần bổ sung để nối runtime live; không làm lại phần local/mock đã hoàn tất.
 
 | Phase | Trạng thái hiện tại | Tài liệu/đầu ra |
 | --- | --- | --- |
 | 1 — Hợp đồng | **Hoàn tất đặc tả offline** | PHASE-1-CONTRACT.md + CAPABILITY-GAPS.md |
 | 2 — Template On/Off | **Hoàn tất thiết kế offline**, chưa chạy | PHASE-2-ON-OFF.md + core/scenario/profile 0.5.0-draft |
-| 3 — Runtime | **Hoàn tất local/mock**, 3.1–3.5 đã kiểm tra | `2026-11-14-reusable-scenario-pilot.md`; CLI `scenario run --simulate` |
-| 4 — Pilot agent thấp | Chưa bắt đầu; cần kế hoạch và phạm vi run thật riêng | Run HC thật giới hạn và báo cáo thực thi |
+| 3 — Runtime | **3.1–3.5 baseline local/mock; 3.6-A–F đã có code, build/test offline đạt.** v2 CLI validate/list tĩnh; `scenario run --live` chỉ pilot v1alpha1 HC-only. Chưa có run HC thật hoặc App–HC live. | `2026-11-14-reusable-scenario-pilot.md`; `docs/examples/hc-template-workflow/README.md` |
+| 4 — Pilot agent thấp | Chưa bắt đầu; cần hoàn tất 3.6 và người dùng chốt target/phạm vi riêng | Run HC thật giới hạn và báo cáo thực thi |
 | 5 — Review model cao | Chưa bắt đầu; sau Phase 4 | Review result/evidence |
 | 6 — Đóng phiên bản/mở rộng | Sau review | Tái sử dụng HC khác, App/E2E, capability khác |
 
-**Bước tiếp theo:** Phase 3 đã kiểm thử trên fixture và simulator. Phase 4 vẫn
-chưa chạy; cần chọn target thật, giới hạn scope và xác nhận riêng trước khi kết
-nối/điều khiển HC. Không dùng kết quả simulated làm bằng chứng về thiết bị thật.
+**Bước tiếp theo:** gate kỹ thuật 3.6 đã đạt offline. Phase 4 vẫn cần bundle/profile
+được chuẩn bị riêng, target HC cụ thể và phạm vi mutation được người dùng duyệt.
+Không lấy transport mock, fixture hoặc endpoint/credential reference làm bằng
+chứng HC thật hay quyền chạy mới; không dùng campaign cũ làm quyền điều khiển.
 
 ### Phase 1 — Chốt hợp đồng và đánh giá phần thiếu
 
@@ -245,7 +278,11 @@ hợp đồng capability; thiếu mapping hoặc dữ liệu phải tạo kết 
 **Kế hoạch chi tiết:** [Phase 3 runtime](2026-11-14-reusable-scenario-pilot.md).
 Chuẩn bị baseline, rồi lần lượt: **3.1 schema/loader/CLI → 3.2 compile scope/adapter
 contract → 3.3 scheduler/lifecycle/result → 3.4 HC adapter/collector → 3.5 tích hợp
-CLI giả lập/regression**. Trong phase này chưa gọi HC thật.
+CLI giả lập/regression**. Các bước này đã hoàn tất. Bổ sung **3.6 nối scenario
+runner với HC live qua implementation YAML, parameters/ma trận và kiểm tra offline**
+trước handoff Phase 4. Đối chiếu phần gắn riêng switch.power để tách khỏi engine,
+giữ kết quả baseline 3.1–3.5, không làm lại từ đầu. Trong phần phát
+triển/kiểm tra offline này không gọi HC thật hoặc đọc credential thật.
 
 - [x] Chốt biểu diễn template và cơ chế nạp/chuẩn hóa dữ liệu HC bằng schema cùng fixture mapping tường minh.
 - [x] Thực hiện runner ghép target và chạy vòng đời test trong simulator local.
@@ -255,9 +292,11 @@ CLI giả lập/regression**. Trong phase này chưa gọi HC thật.
 - [x] Đưa HTTP/SSH/credential references vào profile/config; simulator chỉ ghi references, không mở bí mật.
 - [x] Kiểm chứng nhánh lỗi và khôi phục qua test local/mock.
 
-**Giới hạn Phase 3:** chưa có kiểm thử process-level gửi Ctrl+C; test cancellation runtime
-và exit-code mapping riêng. Chưa thực hiện HTTP/WS/SSH tới HC thật nên chưa chứng minh
-profile/adapter hoạt động với thiết bị hoặc mạng thật; phần đó thuộc pilot Phase 4.
+**Giới hạn Phase 3:** chưa có kiểm thử process-level gửi Ctrl+C. Không thực hiện
+HTTP/WS/SSH tới HC thật nên chưa chứng minh profile/adapter hoạt động với thiết bị
+hoặc mạng thật; phần này thuộc pilot Phase 4 sau khi được duyệt. CLI v2 chỉ
+validate/list; pilot `--live` hiện là v1alpha1 HC-only, còn App–HC live và UI–HC
+identity/correlation cần scope và nguồn evidence riêng.
 
 **Đầu ra:** schema/runtime local simulator và hướng dẫn CLI/artifact tại
 `docs/examples/hc-template-workflow/README.md`.
@@ -266,17 +305,63 @@ profile/adapter hoạt động với thiết bị hoặc mạng thật; phần �
 không cần script điều phối, ghép payload hoặc tự xử lý restore. Khả năng kết nối HC
 thật chưa được kết luận ở Phase 3.
 
+#### Bước 3.6 bổ sung — Điều kiện kỹ thuật trước handoff live
+
+**Chủ trì:** agent phát triển công cụ. Checklist và vị trí code/test được ghi
+trong [kế hoạch runtime](2026-11-14-reusable-scenario-pilot.md#bước-36-bổ-sung--nối-runtime-live-trước-handoff).
+
+- [x] Chốt schema/version và typed inputs/outputs; core gọi implementation YAML
+  trong profile qua command engine chung, không bắt file binding/flow cũ trung gian.
+- [x] Parameters/ma trận, điều kiện/lặp hữu hạn và lựa chọn implementation được
+  resolve từ dữ liệu; đổi/thêm màn từ command có sẵn không sửa Rust.
+- [x] Nối semantic action qua implementation vào backend HTTP/WS/SSH hiện có;
+  scenario không chứa payload/index hoặc script điều khiển.
+- [x] Nạp profile live qua cơ chế được hỗ trợ, bind target từ discovery mới và
+  mapping capability tường minh; baseline/final/restore phải dùng dữ liệu mới.
+- [x] Nối lịch gửi, deadline, collector và result/evidence thật vào cùng vòng đời
+  scenario; thiếu nguồn quan sát phải được ghi đúng, không tạo evidence giả.
+- [x] Cung cấp đường chạy live được tài liệu hóa và test bằng transport local/mock,
+  bao gồm lỗi/cleanup/cancellation; giữ nguyên đường mô phỏng và flow cũ.
+- [x] Chứng minh offline cùng core chạy qua implementation HC mock và các đường
+  UI App giả; trace step → implementation → command → evidence đầy đủ. Không
+  bắt buộc chạy App/HC thật để kiểm tra cơ chế chung.
+- [x] Bàn giao bundle có phiên bản, hướng dẫn CLI chính xác, kết quả kiểm tra
+  offline và limitation. Lỗi build/dependency còn chặn thì chưa đạt gate.
+
+**Gate handoff:** triển khai live tồn tại và đã kiểm tra offline; chưa tuyên bố
+HC thật hoạt động trước pilot. HC-only live là pilot đầu; App–HC live cần chuẩn
+bị/duyệt scope riêng, không bị ngầm thêm vào quyền pilot HC. Hoàn tất local/mock
+3.1–3.5 hoặc sửa riêng SSH
+cho `hcGetLog` không thay thế gate này. Không tự triển khai bước 3.6 chỉ vì cập
+nhật plan, không tự chạy HC khi gate đạt.
+
+**Bằng chứng handoff 2026-11-15:** 3.6-A–F có code/tài liệu, `cargo check
+--offline` đạt; 172 integration tests cùng 3 live-local unit tests đạt. Bộ lệnh
+đầy đủ, lệnh validate/list v2 và lý do run v2 bị từ chối được ghi tại
+`2026-11-14-reusable-scenario-pilot.md`. Không kết nối HC/App thật. Phase 4 vẫn
+cần một target và phạm vi mutation được duyệt riêng.
+
 ### Phase 4 — Pilot với agent model thấp
 
 **Chủ trì:** model thấp thực thi; phạm vi HC và quyền mutation được cấp riêng.
 
+**Điều kiện bắt đầu:** gate 3.6 đạt; có bundle template/scenario/profile và lệnh
+CLI live đã được bàn giao; người dùng chốt một target On/Off cùng phạm vi pilot
+mới. Thiếu đường live thì trả về công việc phát triển, không chạy vòng qua flow
+cũ hoặc gọi API thủ công để thay thế scenario.
+
 - [ ] Chuẩn bị template có phiên bản, dữ liệu HC và profile kết nối hợp lệ.
+- [ ] Ghi target, số case/control, timing, nguồn evidence, lifecycle và output đã
+  được duyệt; không dùng all-target/campaign cũ mặc định.
 - [ ] Agent chạy đúng luồng Lumi Tester được quy định.
 - [ ] Ghi lại số lệnh agent phải gọi, thời gian từng giai đoạn và mọi can thiệp thủ công.
-- [ ] Kiểm tra việc bàn giao result/evidence và xác nhận khôi phục.
+- [ ] Bàn giao run ID, lệnh đã gọi, exit code, artifact paths và trạng thái
+  cleanup công cụ ghi nhận; model cao kiểm tra evidence khôi phục ở Phase 5.
 - [ ] Ghi nhận lỗi môi trường hoặc chỗ agent phải suy luận ngoài hợp đồng để sửa thiết kế.
 
 **Đầu ra:** một run pilot và nhật ký đánh giá quy trình thực thi.
+Agent thực thi không viết adapter, ghép payload, sửa môi trường, retry hoặc
+review evidence giữa run; lỗi được ghi và bàn giao theo hợp đồng đã chuẩn bị.
 
 **Điều kiện hoàn thành:** gọi chạy bằng giao diện cố định, không có can thiệp thủ
 công của agent; lỗi được ghi rõ và case/template kế vẫn được thực thi. Thời gian

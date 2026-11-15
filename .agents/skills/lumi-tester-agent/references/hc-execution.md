@@ -46,6 +46,49 @@ $env:LUMI_HC_WS_URL = "ws://<hc-host>:<port>/ws"
 Do not print or commit profile secrets such as `dev_key`, `nwk_key`, or
 `app_key`. The profile evidence redaction list must include those fields.
 
+### SSH from the loaded HC profile
+
+Keep using the existing flow `profile` or `gateway.profile` reference. HTTP
+and WebSocket use its `endpoint` settings; `hcGetLog` uses its `ssh` settings.
+Do not export SSH environment variables, duplicate connection details in each
+command, generate helper scripts, or change machine SSH configuration for a
+direct profile. Add the following to a complete V3 flow profile:
+
+```yaml
+ssh:
+  host: 10.10.61.237
+  port: 22
+  user: "<ssh-user>"
+  privateKeyFile: hcg1_lumi
+  passphraseFile: passpharse.txt
+  hostKeyPolicy: lab-accept-presented-key
+  timeoutMs: 10000
+  maxLogBytes: 1048576
+```
+
+File references resolve relative to the profile directory. `validate`/`list`
+never open credentials or connect; the runtime opens credential files for
+authentication/redaction when log retrieval is executed. Use only file
+references, never inline key/passphrase contents. New direct profiles default
+to the lab policy if omitted; author it explicitly as shown and do not request
+known_hosts. Explicit `strict` requires `knownHostsFile`. Existing `hostEnv`,
+`portEnv`, `usernameEnv`, `privateKeyPathEnv`, `passphraseFilePathEnv`, and
+`knownHostsPathEnv` profiles retain their strict behavior; do not mix the two
+configuration forms.
+
+```yaml
+- hcGetLog:
+    files:
+      - { name: service-manager, path: /tmp/log/service-manager.log }
+    optional: true
+```
+
+The command uses SFTP with bounded reads, not a remote shell. Collect only
+explicitly scoped remote files. A loaded profile does not authorize live access.
+This flow profile uses the existing flat V3 contract; reusable scenario profiles
+use the separate `hc` contract and their CLI remains simulation-only. Do not
+claim these two YAML formats are interchangeable.
+
 ## HC command contract
 
 | Command | Purpose | Required rule |
@@ -57,6 +100,7 @@ Do not print or commit profile secrets such as `dev_key`, `nwk_key`, or
 | `wsSubscribe` | Subscribe to realtime entity events | Use only when the profile advertises realtime support. |
 | `wsExpect` | Assert an expected realtime event/state | This is an explicit flow action, not an automatic companion. |
 | `hcWaitState` | Wait for bounded state readback | A control passes only when the requested state matches. |
+| `hcGetLog` | Collect bounded remote log files via profile SSH/SFTP | Use credential file references and explicit log paths. |
 
 Each row is an atomic command. The runner does not infer or insert commands
 around `hcControl`. The backend may perform its own immediate HTTP readback

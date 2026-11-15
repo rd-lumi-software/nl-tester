@@ -1,7 +1,7 @@
 use lumi_tester::scenario::{
     dispatch_sequence, run_cases, CaseAdapter, CaseSpec, DispatchAdapter, DispatchClock,
     EvidenceFrame, EvidenceItemResult, EvidenceStatus, ExpectationResult, ExpectationStatus,
-    ObservationLedger, OperationStatus, RuntimeOperation,
+    ObservationLedger, OperationAttribution, OperationExecution, OperationStatus, RuntimeOperation,
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -147,6 +147,44 @@ fn intermediate_and_late_frames_do_not_extend_or_reopen_a_deadline() {
 }
 
 #[test]
+fn missing_feedback_does_not_block_an_independent_hc_read_at_its_deadline() {
+    let mut ledger = ObservationLedger::default();
+    ledger.open(
+        "device-feedback".into(),
+        "entity-1".into(),
+        true,
+        "device-events".into(),
+        10,
+        50,
+    );
+    ledger.open(
+        "hc-state-read".into(),
+        "entity-1".into(),
+        true,
+        "hc-api".into(),
+        20,
+        100,
+    );
+    let feedback = ledger.close_due(50, &BTreeSet::from(["hc-api".into()]));
+    assert_eq!(feedback.len(), 1);
+    assert_eq!(feedback[0].id, "device-feedback");
+    assert_eq!(feedback[0].status, ExpectationStatus::Missing);
+
+    ledger.record(EvidenceFrame {
+        target_id: "entity-1".into(),
+        value: true,
+        observed_at_ms: 100,
+        source: "hc-api".into(),
+        raw_ref: "api/deadline-read.json".into(),
+    });
+    let hc_read = ledger.close_due(100, &BTreeSet::from(["hc-api".into()]));
+    assert_eq!(hc_read.len(), 1);
+    assert_eq!(hc_read[0].id, "hc-state-read");
+    assert_eq!(hc_read[0].status, ExpectationStatus::Passed);
+    assert_eq!(hc_read[0].evidence_refs, ["api/deadline-read.json"]);
+}
+
+#[test]
 fn one_frame_matching_overlapping_windows_is_reported_as_ambiguous() {
     let mut ledger = ObservationLedger::default();
     ledger.open(
@@ -191,12 +229,20 @@ struct FakeCaseAdapter {
     fail_first_operation: Option<String>,
     fail_first_restore: bool,
     fail_baseline: bool,
+    fail_final_state: bool,
+    cancel_during_final_state: bool,
     cancelled: bool,
     cancel_after_first_operation: bool,
+    lifecycle: Vec<String>,
 }
 
+#[async_trait::async_trait]
 impl CaseAdapter for FakeCaseAdapter {
-    fn read_baseline(&mut self, _target_id: &str) -> Result<BTreeMap<String, String>, String> {
+    async fn read_baseline(
+        &mut self,
+        _target_id: &str,
+    ) -> Result<BTreeMap<String, String>, String> {
+        self.lifecycle.push("baseline".into());
         self.baseline_reads += 1;
         if self.fail_baseline {
             self.fail_baseline = false;
@@ -208,12 +254,13 @@ impl CaseAdapter for FakeCaseAdapter {
         )]))
     }
 
-    fn execute(
+    async fn execute(
         &mut self,
         _target_id: &str,
         operation: &RuntimeOperation,
         _available_values: &BTreeMap<String, String>,
     ) -> Result<BTreeMap<String, String>, String> {
+        self.lifecycle.push(format!("execute:{}", operation.id));
         self.calls.push(operation.id.clone());
         if self.cancel_after_first_operation && self.calls.len() == 1 {
             self.cancelled = true;
@@ -225,11 +272,25 @@ impl CaseAdapter for FakeCaseAdapter {
         Ok(BTreeMap::new())
     }
 
-    fn restore(
+    async fn execute_with_evidence(
+        &mut self,
+        target_id: &str,
+        operation: &RuntimeOperation,
+        available_values: &BTreeMap<String, String>,
+    ) -> Result<OperationExecution, String> {
+        Ok(OperationExecution {
+            outputs: self.execute(target_id, operation, available_values).await?,
+            output_source: Some("mock.fake".into()),
+            raw_refs: vec!["mock/dispatch.json".into()],
+        })
+    }
+
+    async fn restore(
         &mut self,
         target_id: &str,
         baseline: &BTreeMap<String, String>,
     ) -> Result<(), String> {
+        self.lifecycle.push("restore".into());
         self.restore_calls.push(target_id.to_owned());
         self.restored_baselines
             .push(baseline["baseline.power"].clone());
@@ -245,12 +306,33 @@ impl CaseAdapter for FakeCaseAdapter {
         self.cancelled
     }
 
-    fn finalize(
+    async fn read_final_state(
+        &mut self,
+        _target_id: &str,
+        _baseline: &BTreeMap<String, String>,
+        _values: &BTreeMap<String, String>,
+    ) -> Result<Option<OperationExecution>, String> {
+        self.lifecycle.push("final-state".into());
+        if self.fail_final_state {
+            return Err("simulated final-state read failure".into());
+        }
+        if self.cancel_during_final_state {
+            self.cancelled = true;
+        }
+        Ok(Some(OperationExecution {
+            outputs: BTreeMap::from([("current.power".into(), "false".into())]),
+            output_source: Some("mock.final-state".into()),
+            raw_refs: vec!["mock/final-state.json".into()],
+        }))
+    }
+
+    async fn finalize(
         &mut self,
         _target_id: &str,
         _variant_id: &str,
         _cycle: u32,
     ) -> (Vec<ExpectationResult>, Vec<EvidenceItemResult>) {
+        self.lifecycle.push("finalize".into());
         (
             vec![ExpectationResult {
                 id: "state".into(),
@@ -283,9 +365,135 @@ fn case(target_id: &str, variant_id: &str, operations: &[(&str, &[&str])]) -> Ca
             .map(|(id, requires)| RuntimeOperation {
                 id: (*id).into(),
                 requires: requires.iter().map(|value| (*value).into()).collect(),
+                dispatch_at_ms: 0,
+                expected_outputs: Vec::new(),
+                attribution: None,
             })
             .collect(),
+        core_id: None,
+        core_version: None,
+        matrix_values: BTreeMap::new(),
     }
+}
+
+#[test]
+fn final_state_is_captured_before_restore_and_failure_does_not_skip_cleanup() {
+    let mut adapter = FakeCaseAdapter {
+        fail_final_state: true,
+        ..Default::default()
+    };
+    let result = run_cases(&mut adapter, &[case("target-1", "v", &[("control", &[])])]);
+
+    assert_eq!(
+        adapter.lifecycle,
+        [
+            "baseline",
+            "execute:control",
+            "final-state",
+            "restore",
+            "finalize"
+        ]
+    );
+    assert_eq!(result.cases[0].final_state.status, OperationStatus::Error);
+    assert_eq!(result.cases[0].cleanup.status, OperationStatus::Completed);
+    assert_eq!(adapter.restore_calls, ["target-1"]);
+    assert_eq!(result.cases[0].evidence[0].status, EvidenceStatus::Error);
+}
+
+#[test]
+fn cancellation_during_final_state_keeps_cleanup_and_stops_the_next_case() {
+    let mut adapter = FakeCaseAdapter {
+        cancel_during_final_state: true,
+        ..Default::default()
+    };
+    let result = run_cases(
+        &mut adapter,
+        &[
+            case("target-1", "first", &[("control", &[])]),
+            case("target-1", "second", &[("control", &[])]),
+        ],
+    );
+
+    assert!(result.cancelled);
+    assert_eq!(result.cases[0].cleanup.status, OperationStatus::Completed);
+    assert_eq!(result.cases[1].baseline.status, OperationStatus::NotRun);
+    assert_eq!(adapter.calls, ["control"]);
+    assert_eq!(adapter.restore_calls, ["target-1"]);
+    assert_eq!(
+        adapter.lifecycle.last().map(String::as_str),
+        Some("finalize")
+    );
+}
+
+#[test]
+fn missing_expected_output_is_recorded_and_only_dependent_steps_are_not_run() {
+    let mut planned = case(
+        "target-1",
+        "v",
+        &[
+            ("dispatch", &[]),
+            ("needs-ack", &["accepted"]),
+            ("independent", &[]),
+        ],
+    );
+    planned.operations[0].expected_outputs = vec!["accepted".into()];
+    let mut adapter = FakeCaseAdapter::default();
+    let result = run_cases(&mut adapter, &[planned]);
+
+    assert_eq!(
+        result.cases[0].operations[0].status,
+        OperationStatus::Missing
+    );
+    assert_eq!(
+        result.cases[0].operations[1].status,
+        OperationStatus::NotRun
+    );
+    assert_eq!(
+        result.cases[0].operations[2].status,
+        OperationStatus::Completed
+    );
+    assert_eq!(
+        result.cases[0].operations[0].reason.as_deref(),
+        Some("expected output 'accepted' is missing")
+    );
+}
+
+#[test]
+fn result_serializes_case_and_operation_trace_without_secret_inputs() {
+    let mut planned = case("9007199254740993", "toggle", &[("dispatch", &[])]);
+    planned.core_id = Some("switch-power".into());
+    planned.core_version = Some("0.5.0-draft".into());
+    planned
+        .matrix_values
+        .insert("screen".into(), serde_json::json!("main"));
+    planned.operations[0].attribution = Some(OperationAttribution {
+        core_step_id: "hc.dispatches-command".into(),
+        implementation: "mock.hc.switch.set_power".into(),
+        command_index: 0,
+        resolved_inputs: BTreeMap::from([
+            ("desiredState".into(), serde_json::json!(true)),
+            ("apiToken".into(), serde_json::json!("must-not-appear")),
+        ]),
+    });
+    let mut adapter = FakeCaseAdapter::default();
+    let result = run_cases(&mut adapter, &[planned]);
+    let json = serde_json::to_value(&result.cases[0]).unwrap();
+
+    assert_eq!(json["coreId"], "switch-power");
+    assert_eq!(json["coreVersion"], "0.5.0-draft");
+    assert_eq!(json["matrixValues"]["screen"], "main");
+    assert_eq!(
+        json["operations"][0]["attribution"]["coreStepId"],
+        "hc.dispatches-command"
+    );
+    assert_eq!(json["operations"][0]["attribution"]["commandIndex"], 0);
+    assert_eq!(json["operations"][0]["outputSource"], "mock.fake");
+    assert_eq!(json["operations"][0]["rawRefs"][0], "mock/dispatch.json");
+    assert_eq!(
+        json["operations"][0]["attribution"]["resolvedInputs"]["desiredState"],
+        true
+    );
+    assert!(json.to_string().contains("must-not-appear") == false);
 }
 
 #[test]
@@ -381,7 +589,21 @@ fn cancellation_stops_new_dispatch_and_a_new_invocation_gets_a_new_run_and_basel
     assert!(first.cancelled);
     assert_eq!(first.cases[0].operations[1].status, OperationStatus::NotRun);
     assert_eq!(first.cases[0].cleanup.status, OperationStatus::Completed);
+    assert_eq!(
+        first.cases[0].final_state.status,
+        OperationStatus::Completed
+    );
     assert_eq!(cancelled_adapter.calls, ["first"]);
+    assert_eq!(
+        cancelled_adapter.lifecycle,
+        [
+            "baseline",
+            "execute:first",
+            "final-state",
+            "restore",
+            "finalize"
+        ]
+    );
 
     cancelled_adapter.cancelled = false;
     cancelled_adapter.cancel_after_first_operation = false;

@@ -1,5 +1,10 @@
 # Test Plan Contract
 
+> Legacy reference: only for explicit work on the older `plan` CLI and canonical
+> flows. This is not the reusable `reusable-test/v1alpha1` scenario contract.
+> Its intake, quarantine and aggregate verdicts do not apply to offline
+> three-document authoring. See workflow.md, profiles.md and delegation.md.
+
 The orchestrator-to-agent handoff is a planning contract. It is intentionally
 separate from Lumi Tester's executable `header --- commands` YAML.
 

@@ -1,5 +1,6 @@
 use super::{AdapterResult, AdapterStatus, CloudMockAdapter, TargetAdapter, TargetScope};
 use crate::driver::traits::PlatformDriver;
+use crate::hc::backends::v3::runtime::types::V3Command;
 use crate::hc::{
     HcBackendDescriptor, HcBackendRegistry, HcBackendResult, HcCommand, HcEvidence,
     HcExecutionScope, HcProtocolBackend, HcStateUpdate, HcStatus,
@@ -294,6 +295,17 @@ impl TargetAdapter for AppDriverAdapter {
             }
         }
     }
+    fn observe_ui_value(
+        &mut self,
+        selector: &crate::parser::types::TapParamsInput,
+        field: &str,
+    ) -> Result<serde_json::Value, String> {
+        let Some(executor) = self.executor.as_mut() else {
+            return Err("App adapter requires the existing runner PlatformDriver".into());
+        };
+        block_on_adapter(executor.observe_selector_value(selector, field))
+            .map_err(|error| error.to_string())
+    }
     fn close(&mut self, _context: &TestContext) -> AdapterResult {
         if let Some(executor) = self.executor.as_mut() {
             if let Err(error) = block_on_adapter(executor.finish_without_artifacts()) {
@@ -452,6 +464,7 @@ impl TargetAdapter for HcGatewayAdapter {
                 "real HC execution is unavailable in this session",
             );
         };
+        let dispatch_only = matches!(command, TestCommand::V3(V3Command::HcDispatch(_)));
         let TestCommand::V3(command) = command else {
             return AdapterResult::failed(
                 &adapter_name,
@@ -471,7 +484,19 @@ impl TargetAdapter for HcGatewayAdapter {
             scope.command_index,
             scope.correlation_id.clone(),
         );
-        let result = backend.execute(&command, &scope);
+        let result = if dispatch_only {
+            match &command {
+                HcCommand::Control { entity, updates } => {
+                    backend.dispatch_control(entity, updates, &scope)
+                }
+                _ => HcBackendResult::error(
+                    "invalid_dispatch_command",
+                    "dispatch-only mode requires a control command",
+                ),
+            }
+        } else {
+            backend.execute(&command, &scope)
+        };
         adapter_result_from_hc(&adapter_name, result, self.backend_identity.as_ref())
     }
     fn close(&mut self, context: &TestContext) -> AdapterResult {
@@ -501,6 +526,10 @@ fn hc_command_from_v3(
             entity: params.entity.clone(),
         },
         V3Command::HcControl(params) => HcCommand::Control {
+            entity: params.entity.clone(),
+            updates: hc_state_updates(&params.state),
+        },
+        V3Command::HcDispatch(params) => HcCommand::Control {
             entity: params.entity.clone(),
             updates: hc_state_updates(&params.state),
         },

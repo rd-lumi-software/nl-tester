@@ -3,6 +3,25 @@
 This repository contains Lumi Tester, a Rust CLI and desktop studio for Android,
 iOS, Android Auto, and Web automation using YAML flows.
 
+## Engineering Discipline
+
+Adapted from the four principles in the
+[Karpathy-inspired CLAUDE.md](https://github.com/multica-ai/andrej-karpathy-skills/blob/main/CLAUDE.md):
+
+1. **Think before coding.** Read the applicable contract, plan, and existing diff.
+   State material assumptions. If an ambiguity changes scope or behavior, ask a
+   focused question instead of silently choosing an interpretation.
+2. **Keep it simple.** Implement the smallest change that meets the current
+   acceptance criteria. Avoid speculative features, unused abstractions, and
+   configuration that the task does not require.
+3. **Edit surgically.** Every changed line should serve the requested task.
+   Preserve existing work and style; avoid unrelated refactors, formatting, or
+   comment edits. Clean up only unused code introduced by your own changes.
+4. **Work toward verified goals.** For plan-driven work, map each change to a
+   checklist item and its verification. Finish and verify the current step before
+   advancing. Report separately what has code, builds, passes tests, and meets
+   the full acceptance gate; never mark a gate complete without fresh evidence.
+
 ## Agent Workflow
 
 Use this loop when creating or debugging tests:

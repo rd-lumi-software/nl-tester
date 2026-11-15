@@ -1,5 +1,37 @@
 # Phase 1 — Đối chiếu khả năng hiện tại và phần thiếu
 
+## Trạng thái đã xác minh 2026-11-15 — 3.6-A–F
+
+Baseline 3.1–3.5 và ví dụ v1alpha1 vẫn local/mock. 3.6-A–F có code/docs, `cargo
+check --offline` và các regression tests đã đạt; lệnh chi tiết nằm trong
+[runtime plan](../../superpowers/plans/2026-11-14-reusable-scenario-pilot.md).
+Cargo offline hiện không bị chặn bởi cache `ssh2`. Bảng lịch sử phía dưới ghi
+thiếu hụt ban đầu ngày 2026-11-14, không phải danh sách yêu cầu làm lại.
+
+Giới hạn hiện tại: v2alpha1 validate/list tĩnh, report `runtimeSupported: false`
+và CLI run từ chối v2; runtime implementation API có test riêng nhưng chưa được
+nối vào CLI v2. `scenario run --live` chỉ nhận pilot v1alpha1 HC-only với adapter
+`lumi-iot-v3`, một allowlisted entity và mapping capability tường minh. Transport
+HTTP/WS/log của pilot được test bằng seam local; không có HC thật được kết nối.
+App–HC live identity/correlation, device ACK và tác động vật lý chưa được chứng minh.
+
+| Khả năng cho thiết kế mới | Tái sử dụng | Phần cần phát triển ở 3.6 |
+| --- | --- | --- |
+| Implementation command YAML trong profile | Parser/PlatformDriver và backend HC hiện có | A static compile typed inputs/outputs, binding `(actor, execution, action)`, helpers; B có bridge in-memory và typed output; generic runtime API có tests, nhưng CLI không chạy bundle v2 |
+| Nhiều màn App | Command UI, selector, `waitUntilVisible`, modifier `when` | Profile có thể xếp lệnh hiện hữu để đọc state trước và tap có điều kiện; fake driver test transition/repeat/missing state. Chưa kiểm chứng App thật; UI reader typed chỉ có `text`/`visible` |
+| Parameters/ma trận chung | Types/refs, bounded expansion, deterministic plan/count trong compiler | Runtime API C–D có tests cho typed values, dependencies, result attribution; CLI v2 chỉ validate/list, không chạy workload v2 |
+| Scope App–HC và nhiều nguồn | Fake App/HC implementation bridge, common scheduler/result, HC-only projection | Offline fake test kiểm tra actor-specific implementations và observe không phát control; live pilot hiện HC-only. App–HC live identity/evidence correlation chưa xác minh, bundle scope này bị chặn |
+| Timing HC command | Dispatch-only HTTP primitive, bounded readback, scheduler/lifecycle | HC live pilot gửi một control cho mỗi workload operation, đọc API final độc lập rồi restore/verify; request/deadline/cleanup ghi timeline. Không có retry; test transport local, chưa đo thiết bị thật |
+| Trace để review | Result/collector/raw artifact contract | Core step → implementation → command → output/source/raw ref trong generic tests; live v1 ghi raw HTTP/WS/log refs, timestamps, source, coverage/error. Mock ghi `simulated=true`, `realHcEvidence=false` |
+
+Chi tiết semantics và giới hạn tại [DESIGN.md](DESIGN.md); task/file/test tại
+bước 3.6-A–F trong runtime plan. Thêm màn hoặc tổ hợp từ command đã hỗ trợ có thể
+chỉ đổi profile YAML và phải validate/test theo runtime phù hợp. Thêm transport,
+parser, command hoặc assertion chưa hỗ trợ vẫn cần phát triển code. Không coi
+`validate/list` của v2 là runtime pass hay HTTP acceptance là device ACK.
+
+## Đối chiếu baseline lịch sử — 2026-11-14
+
 Đọc source cục bộ ngày 2026-11-14; không gọi HC. Đường dẫn trong bảng tính từ root
 repo. Đây là đối chiếu tĩnh, không khẳng định mọi nhánh runtime đã được chạy.
 

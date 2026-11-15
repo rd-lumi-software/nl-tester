@@ -135,10 +135,34 @@ fn scenario_cli_validate_list_schema_and_simulated_run_write_distinct_artifacts(
     let results: Value =
         serde_json::from_slice(&fs::read(run_dir.join("test-results.json")).unwrap()).unwrap();
     assert_eq!(results["realHcEvidence"], false);
+    assert!(results.get("status").is_none());
     assert_eq!(results["cases"].as_array().unwrap().len(), 3);
     for case in results["cases"].as_array().unwrap() {
+        assert!(case.get("status").is_none());
+        assert_eq!(case["coreId"], "switch-power");
+        assert_eq!(case["coreVersion"], "0.5.0-draft");
+        assert_eq!(case["matrixValues"]["targetId"], "9007199254740993");
+        assert_eq!(case["matrixValues"]["variantId"], case["variantId"]);
+        assert_eq!(case["matrixValues"]["cycle"], case["cycle"]);
         assert_eq!(case["baseline"]["status"], "completed");
+        assert_eq!(case["finalState"]["status"], "completed");
+        assert_eq!(case["finalState"]["outputSource"], "mock.hc.api");
+        assert!(!case["finalState"]["rawRefs"].as_array().unwrap().is_empty());
         assert_eq!(case["cleanup"]["status"], "completed");
+        for operation in case["operations"].as_array().unwrap() {
+            assert_eq!(
+                operation["attribution"]["coreStepId"],
+                "hc.dispatches-command"
+            );
+            assert_eq!(
+                operation["attribution"]["implementation"],
+                "mock.hc.switch.set_power"
+            );
+            assert_eq!(operation["attribution"]["commandIndex"], 0);
+            assert!(operation["attribution"]["resolvedInputs"]["desiredState"].is_boolean());
+            assert_eq!(operation["outputSource"], "mock.hc.api");
+            assert!(!operation["rawRefs"].as_array().unwrap().is_empty());
+        }
         let expectations = case["expectations"].as_array().unwrap();
         assert!(expectations.iter().any(|expectation| {
             expectation["id"] == "hc-state" && expectation["status"] == "PASSED"
@@ -162,6 +186,7 @@ fn scenario_cli_validate_list_schema_and_simulated_run_write_distinct_artifacts(
                 .any(|item| item["id"] == id && item["status"] == "CAPTURED"));
         }
         for item in evidence {
+            assert!(item["source"].as_str().unwrap().starts_with("mock."));
             for raw_ref in item["rawRefs"].as_array().unwrap() {
                 let raw_ref = raw_ref.as_str().unwrap();
                 assert!(
@@ -194,6 +219,7 @@ fn scenario_cli_validate_list_schema_and_simulated_run_write_distinct_artifacts(
         "control_post",
         "websocket_frame",
         "state_readback",
+        "capture_final_state",
         "restore_baseline",
     ] {
         assert!(
@@ -201,6 +227,18 @@ fn scenario_cli_validate_list_schema_and_simulated_run_write_distinct_artifacts(
             "missing {expected}"
         );
     }
+    let final_state_pos = events
+        .iter()
+        .position(|event| event == "capture_final_state")
+        .unwrap();
+    let restore_pos = events
+        .iter()
+        .position(|event| event == "restore_baseline")
+        .unwrap();
+    assert!(
+        final_state_pos < restore_pos,
+        "final state must precede restore"
+    );
     let ws_index = fs::read_to_string(run_dir.join("raw/ws/events/index.jsonl")).unwrap();
     assert_eq!(ws_index.lines().count(), 7);
     let first_ws_index: Value = serde_json::from_str(ws_index.lines().next().unwrap()).unwrap();
@@ -276,4 +314,22 @@ fn scenario_cli_validate_list_schema_and_simulated_run_write_distinct_artifacts(
     assert_eq!(invocation_failure.status.code(), Some(1));
 
     assert!(run_dir.starts_with(&output_root));
+}
+
+#[test]
+fn scenario_cli_rejects_live_and_simulate_before_dispatch() {
+    let scenario = fixture_dir().join("configs/hc-only.run.yaml");
+    let output = Command::new(binary())
+        .args(["scenario", "run"])
+        .arg(scenario)
+        .args(["--live", "--simulate"])
+        .output()
+        .unwrap();
+
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("--live") && stderr.contains("--simulate"),
+        "{stderr}"
+    );
 }

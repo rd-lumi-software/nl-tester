@@ -90,6 +90,8 @@ pub enum V3Command {
     HcGetEntities,
     HcGetState(V3EntityParams),
     HcControl(V3StateParams),
+    /// Explicit control dispatch that returns the HTTP response without a state readback.
+    HcDispatch(V3StateParams),
     HcWaitState(V3StateParams),
     WsSubscribe(V3SubscribeParams),
     WsExpect(V3ExpectParams),
@@ -103,7 +105,7 @@ impl V3Command {
             Self::HcHealth => "hcHealth",
             Self::HcGetEntities => "hcGetEntities",
             Self::HcGetState(_) => "hcGetState",
-            Self::HcControl(_) => "hcControl",
+            Self::HcControl(_) | Self::HcDispatch(_) => "hcControl",
             Self::HcWaitState(_) => "hcWaitState",
             Self::WsSubscribe(_) => "wsSubscribe",
             Self::WsExpect(_) => "wsExpect",
@@ -123,6 +125,7 @@ impl V3Command {
                 V3Capability::DeviceControl,
                 V3Capability::DeviceState,
             ],
+            Self::HcDispatch(_) => vec![V3Capability::DeviceControl],
             Self::WsSubscribe(_) | Self::WsExpect(_) | Self::WsSnapshot(_) => {
                 vec![V3Capability::RealtimeCellReadback]
             }
@@ -188,7 +191,19 @@ pub fn parse_v3_command(name: &str, params: &Value) -> anyhow::Result<Option<V3C
             Some(V3Command::HcGetEntities)
         }
         "hcGetState" => Some(V3Command::HcGetState(parse_entity_params(name, params)?)),
-        "hcControl" => Some(V3Command::HcControl(parse_state_params(name, params)?)),
+        "hcControl" => {
+            let state = parse_state_params(name, params)?;
+            match params
+                .get(Value::String("mode".into()))
+                .and_then(Value::as_str)
+            {
+                None | Some("verified-readback") => Some(V3Command::HcControl(state)),
+                Some("dispatch-only") => Some(V3Command::HcDispatch(state)),
+                Some(mode) => anyhow::bail!(
+                    "V3 HC command '{name}' field 'mode' has unsupported value '{mode}'; expected 'verified-readback' or 'dispatch-only'"
+                ),
+            }
+        }
         "hcWaitState" => Some(V3Command::HcWaitState(parse_state_params(name, params)?)),
         "wsSubscribe" => Some(V3Command::WsSubscribe(parse_subscribe_params(name, params)?)),
         "wsExpect" => Some(V3Command::WsExpect(parse_expect_params(name, params)?)),

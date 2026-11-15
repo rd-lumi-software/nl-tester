@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://nlt-corp.github.io/lumi-tester/schema/scenario-config-v2alpha1.schema.json",
+  "title": "Lumi Tester Scenario Config reusable-test/v2alpha1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "kind", "id", "template", "templateVersion", "profile", "scope", "targets"],
+  "properties": {
+    "schemaVersion": {"const": "reusable-test/v2alpha1"},
+    "kind": {"const": "scenario-config"},
+    "id": {"type": "string", "minLength": 1},
+    "template": {"type": "string", "minLength": 1},
+    "templateVersion": {"type": "string", "minLength": 1},
+    "profile": {"type": "string", "minLength": 1},
+    "scope": {"enum": ["hc-only", "app-only", "full-product"]},
+    "targets": {"type": "object", "additionalProperties": false, "required": ["capability"], "properties": {"capability": {"type": "string", "minLength": 1}, "allowlist": {"type": "array", "items": {"type": "string", "minLength": 1}, "uniqueItems": true}}},
+    "parameters": {"type": "object", "additionalProperties": {"$ref": "#/$defs/literalValue"}},
+    "matrix": {"type": "object", "additionalProperties": {"type": "array", "items": {"$ref": "#/$defs/literalValue"}}},
+    "workload": {"type": "object", "additionalProperties": false, "properties": {"cycles": {"type": "integer", "minimum": 1, "default": 1}, "variants": {"type": "array", "items": {"$ref": "#/$defs/variant"}}}}
+  },
+  "$defs": {
+    "literalValue": {"oneOf": [{"type": "boolean"}, {"type": "string"}, {"type": "number"}, {"type": "array", "items": {"$ref": "#/$defs/literalValue"}}, {"type": "object", "additionalProperties": {"$ref": "#/$defs/literalValue"}}]},
+    "variant": {"type": "object", "additionalProperties": false, "required": ["id"], "properties": {"id": {"type": "string", "minLength": 1}, "parameters": {"type": "object", "additionalProperties": {"$ref": "#/$defs/literalValue"}}}}
+  }
+}

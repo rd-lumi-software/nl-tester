@@ -8,6 +8,18 @@ pub struct DispatchRecord {
     pub error: Option<String>,
 }
 
+/// Computes the next eligible dispatch tick from its planned offset and the
+/// minimum cadence after the previous actual dispatch.
+pub fn eligible_dispatch_at_ms(
+    planned_at_ms: u64,
+    last_dispatch_at_ms: Option<u64>,
+    interval_ms: u64,
+) -> u64 {
+    last_dispatch_at_ms
+        .map(|last| planned_at_ms.max(last.saturating_add(interval_ms)))
+        .unwrap_or(planned_at_ms)
+}
+
 /// Clock seam used by the scheduler. Local tests advance virtual time; a runtime
 /// clock can implement the same contract without coupling cadence to response time.
 pub trait DispatchClock {
@@ -34,10 +46,7 @@ pub fn dispatch_sequence<C: DispatchClock, A: DispatchAdapter>(
 
     for (index, operation_id) in operation_ids.iter().enumerate() {
         let planned_at_ms = start_ms.saturating_add((index as u64).saturating_mul(interval_ms));
-        let minimum_gap_at = last_dispatch_at
-            .map(|last| last.saturating_add(interval_ms))
-            .unwrap_or(planned_at_ms);
-        let eligible_at = planned_at_ms.max(minimum_gap_at);
+        let eligible_at = eligible_dispatch_at_ms(planned_at_ms, last_dispatch_at, interval_ms);
         if clock.now_ms() < eligible_at {
             clock.advance_to_ms(eligible_at);
         }

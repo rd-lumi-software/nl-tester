@@ -1518,6 +1518,51 @@ impl TestExecutor {
         Ok(key)
     }
 
+    /// Read text or visibility from the existing UI selector/driver pipeline.
+    /// This is a typed observation primitive; it does not infer state from a
+    /// `see` assertion result.
+    pub async fn observe_selector_value(
+        &mut self,
+        selector: &crate::parser::types::TapParamsInput,
+        field: &str,
+    ) -> Result<serde_json::Value> {
+        let params = self.resolve_tap_params(selector);
+        let selector = self.build_selector(
+            &params.text,
+            &params.regex,
+            &params.id,
+            &params.description,
+            &params.relative,
+            &params.css,
+            &params.xpath,
+            &params.placeholder,
+            &params.role,
+            &params.element_type,
+            &params.image,
+            params.index,
+            &params.scrollable,
+            params.exact,
+            &params.ocr,
+        );
+        let selector = selector.ok_or_else(|| {
+            anyhow::anyhow!("typed UI observation requires a supported Lumi selector")
+        })?;
+        match field {
+            "visible" => Ok(serde_json::Value::Bool(
+                self.driver.is_visible(&selector).await?,
+            )),
+            "text" => {
+                if !self.driver.is_visible(&selector).await? {
+                    anyhow::bail!("UI observation selector is not visible");
+                }
+                Ok(serde_json::Value::String(
+                    self.driver.get_element_text(&selector).await?,
+                ))
+            }
+            _ => anyhow::bail!("unsupported typed UI observation field '{field}'"),
+        }
+    }
+
     pub async fn execute_command(&mut self, command: &TestCommand) -> Result<()> {
         match command {
             TestCommand::LaunchApp(params_input) => {

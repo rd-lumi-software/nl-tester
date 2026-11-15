@@ -1,6 +1,101 @@
 # Phase 1 — Hợp đồng pilot template/scenario
 
-Trạng thái: hoàn tất đặc tả offline ngày 2026-11-14; chưa có runtime mới.
+> **Trạng thái hiện hành 2026-11-15:** phần dưới lưu baseline
+> `reusable-test/v1alpha1` và các quyết định thiết kế lịch sử. 3.6-A–F đã có code,
+> tài liệu và kiểm tra offline đạt; kết quả từng mục ở [runtime plan](../../superpowers/plans/2026-11-14-reusable-scenario-pilot.md).
+> `v2alpha1` validate/list tĩnh được nhưng CLI chưa chạy bundle v2. CLI `--live`
+> hiện chỉ hỗ trợ pilot v1alpha1 HC-only với một allowlist và mapping tường minh;
+> App–HC live chưa được xác minh. Giữ các example v1 cũ nguyên trạng, không lấy
+> giả lập hay transport local làm bằng chứng HC thật.
+
+Các quy tắc timing, act/read/observe, prerequisite, evidence, restore và không có
+overall verdict bên dưới tiếp tục là yêu cầu hợp đồng; kết quả triển khai hiện tại
+và giới hạn CLI được ghi riêng trong `CAPABILITY-GAPS.md` và runtime plan.
+
+## Hợp đồng mở rộng 3.6-A — `reusable-test/v2alpha1` (2026-11-15)
+
+Phần này ghi hợp đồng riêng cho schema, loader và static compiler của 3.6-A. Ba
+schema v1alpha1, các fixture và simulated runner hiện có tiếp tục là baseline.
+Loader chấp nhận bundle v2alpha1 cho validate/list tĩnh; report giữ
+`runtimeSupported: false` và CLI `scenario run` từ chối bundle này trước khi
+dispatch. B–D có runtime API/contract tests, còn CLI v2 run chưa được nối. Live
+HC-only pilot ở E sử dụng tuyến v1alpha1 riêng.
+
+### Đối chiếu diff có sẵn với baseline trước triển khai
+
+| Phần trong workspace chưa commit | Quyết định cho 3.6-A | Lý do/phạm vi |
+| --- | --- | --- |
+| Types/loader v1, compiler registry, fixtures và simulated runner từ `36456b5` | Giữ | Là baseline 3.1–3.5; không viết lại và không đổi nghĩa v1 |
+| Thay đổi v1 `CapabilityMapping`, validation profile và schema trong diff | Giữ riêng ở tuyến v1 đang có; không dùng làm contract implementation v2 | Không suy capability hay biến profile v1 thành thư viện command v2 |
+| Refactor SSH/profile, HC adapter và async runtime | Giữ nguyên, ngoài 3.6-A | Chưa xác minh build; không dựa vào các thay đổi này để tuyên bố live runtime |
+| `main.rs` thêm `--live`, `scenario/live.rs` và các sửa `e2e_parser_profile` | Giữ nhưng chặn v2 khỏi đường run | Phần live thuộc 3.6-E; A chỉ bảo đảm bundle v2 không đi vào runner cũ |
+| Thay đổi nhỏ ở scheduler/runtime/simulation | Giữ nguyên; không mở rộng trong bước này | Thuộc runtime, không cần cho static contract |
+| Phần schema/binding 3.6 dở trong types/loader | Thay bằng types v2 riêng và compiler tĩnh có version guard | Không nới field v1; binding phải rõ actor + execution + action |
+
+### Ngữ pháp và quy tắc v2alpha1
+
+- Cả template, scenario và profile phải khai báo cùng `schemaVersion` v2alpha1,
+  đúng `kind`; document từ chối field lạ. Không tự nâng hoặc trộn version.
+- `parameters` của core khai báo kiểu `boolean`, `string`, `number`, `enum`,
+  `list` hoặc `object`. Kiểu nguyên thủy dùng scalar YAML (`boolean`); kiểu ghép
+  dùng `kind: enum|list|object`, với enum có `values`, list có `items`, object có
+  `properties` và `required`. Không có coercion giữa boolean/string/number.
+- Mỗi core step giữ `id`, actor, `execution`, `action`, `after` và `requires`;
+  `inputs` là map tên input tới `{from: literal, value: ...}`,
+  `{from: parameter, name: ...}` hoặc `{from: output, step: ..., name: ...}`.
+  `outputs` khai báo tên và kiểu hợp đồng của step. Output ref phải trỏ tới output
+  đã khai báo; dependency cần dữ liệu đó phải có trong `requires`. Step IDs duy nhất
+  và graph `after` không vòng.
+- Profile implementation được chọn bằng khóa đầy đủ `(actor, execution,
+  action)`. Mỗi implementation khai báo input/output type và sequence gồm native
+  Lumi command YAML dạng `{command: <một lệnh Lumi>}` hoặc helper call
+  `{call: {helper, inputs}}`. Input signature phải
+  khớp chính xác với core step; output implementation phải đáp ứng output core.
+  Helper có signature riêng, không được trùng tên, thiếu ref, sai kiểu hoặc gọi
+  vòng. Leaf value trong command có thể dùng `{from: input, name: ...}`; compiler
+  resolve ref theo input signature rồi parse body với giá trị mẫu đúng kiểu. Body
+  chỉ được đưa qua parser command hiện có để xác nhận cú pháp, A không thực thi.
+- Profile khai báo `observationSources` theo ID, actor và map field→type. Core
+  expectation tham chiếu source/field và primitive predicate có whitelist:
+  `equals`, `not-equals`, `greater-than`, `greater-than-or-equal`,
+  `less-than`, `less-than-or-equal`, `contains`, `is-true`, `is-false`. Ví dụ:
+  `observation: {source: hc-state, field: value}` và
+  `predicate: {operator: equals, expected: {from: parameter, name: desired}}`.
+  So sánh phải tương thích kiểu; primitive lạ bị từ chối, không evaluate code hay
+  biểu thức tùy ý. Việc source có được runtime/collector hỗ trợ hay không vẫn là
+  capability gate của bước sau.
+- Primitive và kiểm tra tĩnh của A được chốt như sau:
+
+  | Operator | Operand | Kiểm tra / ý nghĩa khi có evaluator |
+  | --- | --- | --- |
+  | `equals`, `not-equals` | Bắt buộc | Hai vế cùng kiểu; bằng nhau theo giá trị typed, không ép kiểu |
+  | `greater-than`, `greater-than-or-equal`, `less-than`, `less-than-or-equal` | Bắt buộc | Chỉ nhận `number` hai vế; so sánh số |
+  | `contains` | Bắt buộc | Observation là `string` (substring) hoặc `list<T>` (phần tử có kiểu T) |
+  | `is-true`, `is-false` | Cấm | Observation phải là `boolean`; đánh giá giá trị boolean |
+
+  Loader/compiler A kiểm tra operator nằm trong whitelist, source/field tồn tại,
+  expected đúng/sai sự hiện diện theo operator, và kiểu hai vế tương thích.
+  Object phải khai báo required field đã có trong properties; enum chỉ có giá trị
+  boolean/string/number cùng kiểu và không trùng; list kiểm tra kiểu phần tử.
+  A chưa đọc observation hoặc tính verdict runtime; việc thực thi predicate thuộc
+  runtime sau này. Null, coercion, expression tùy ý và predicate chưa khai báo bị
+  từ chối.
+- Profile khai báo scope entrypoint theo `(scope, capability, actor, execution,
+  action)`. Compiler yêu cầu đúng một entrypoint cho scope/capability scenario,
+  đúng một core step khớp khóa và implementation tương ứng. Thiếu hoặc mơ hồ là
+  lỗi validate/list trước mọi mutation. Dependency `after`/`requires` của step
+  trong scope không được trỏ tới step ngoài scope vì runtime không thể thỏa prereq
+  đó. Scope chỉ chọn boundary; không đổi actor ngoài scope thành PASS.
+- `credentialRefs` chỉ chứa tên và path tham chiếu. Loader resolve path tương đối
+  theo thư mục profile và kiểm tra file tồn tại; không mở, đọc, in, hash hoặc chép
+  nội dung credential.
+- Scenario v2alpha1 trong A chỉ khai báo refs, scope và capability; giá trị tham
+  số lúc chạy, matrix expansion và workload/policy mở rộng thuộc bước C. V2
+  schema/validate/list không tự cấp quyền chạy. V1 schema, loader, legacy flow,
+  `runFlow` và simulated v1 không đổi. Command bridge, typed runtime output/read,
+  collector matcher và mọi live transport nằm ngoài A.
+
+Trạng thái lịch sử khi chốt: hoàn tất đặc tả offline ngày 2026-11-14; khi đó chưa có runtime mới.
 Các quyết định chính sách đã được người dùng chọn. Những quy ước biểu diễn dưới
 đây là quyết định thiết kế để triển khai pilot, không là kết quả kiểm thử thiết bị.
 Thiết kế tổng: [DESIGN.md](DESIGN.md). Phạm vi: HC-only, capability switch.power,
@@ -9,9 +104,10 @@ nguồn API; App/Device vẫn có trong core để không nhân bản nghiệp v
 ## 1. Đầu vào và quy tắc chung
 
 Ba loại tài liệu YAML dùng một document, không dùng header `--- commands` của
-flow cũ. `schemaVersion: reusable-test/v1alpha1`; version này là hợp đồng được
-chọn cho pilot, JSON Schema và parser chưa được triển khai. Không tự nhận tài liệu
-mới là TestFlow cũ. Các schema mới phải từ chối unknown field và sai kiểu.
+flow cũ. `schemaVersion: reusable-test/v1alpha1` là contract pilot ban đầu; khi
+đặc tả này được chốt ngày 2026-11-14, JSON Schema và parser chưa được triển khai.
+Các bước 3.1–3.5 sau đó đã thêm baseline local/mock. Không tự nhận tài liệu mới là
+TestFlow cũ. Các schema phải từ chối unknown field và sai kiểu.
 
 | Tài liệu | Bắt buộc | Tùy chọn |
 | --- | --- | --- |

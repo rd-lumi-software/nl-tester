@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://nlt-corp.github.io/lumi-tester/schema/business-template-v2alpha1.schema.json",
+  "title": "Lumi Tester Business Template reusable-test/v2alpha1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "kind", "id", "version", "parameters", "flow", "expect", "evidencePoints", "supportingFlows"],
+  "properties": {
+    "schemaVersion": {"const": "reusable-test/v2alpha1"},
+    "kind": {"const": "business-template"},
+    "id": {"type": "string", "minLength": 1},
+    "version": {"type": "string", "minLength": 1},
+    "description": {"type": "string"},
+    "parameters": {"type": "object", "additionalProperties": {"$ref": "#/$defs/type"}},
+    "flow": {"$ref": "#/$defs/actors"},
+    "expect": {"$ref": "#/$defs/actorExpectations"},
+    "evidencePoints": {"$ref": "#/$defs/actorEvidence"},
+    "supportingFlows": {"type": "object", "additionalProperties": {"type": "array", "items": {"$ref": "#/$defs/supportingStep"}}}
+  },
+  "$defs": {
+    "type": {"oneOf": [
+      {"enum": ["boolean", "string", "decimal-id", "number"]},
+      {"$ref": "#/$defs/enumType"},
+      {"$ref": "#/$defs/listType"},
+      {"$ref": "#/$defs/objectType"}
+    ]},
+    "enumType": {"type": "object", "additionalProperties": false, "required": ["kind", "values"], "properties": {"kind": {"const": "enum"}, "values": {"type": "array", "minItems": 1, "items": {"oneOf": [{"type": "boolean"}, {"type": "string"}, {"type": "number"}]}}}},
+    "listType": {"type": "object", "additionalProperties": false, "required": ["kind", "items"], "properties": {"kind": {"const": "list"}, "items": {"$ref": "#/$defs/type"}}},
+    "objectType": {"type": "object", "additionalProperties": false, "required": ["kind", "properties"], "properties": {"kind": {"const": "object"}, "properties": {"type": "object", "additionalProperties": {"$ref": "#/$defs/type"}}, "required": {"type": "array", "uniqueItems": true, "items": {"type": "string"}}}},
+    "literalValue": {"oneOf": [{"type": "boolean"}, {"type": "string"}, {"type": "number"}, {"type": "array", "items": {"$ref": "#/$defs/literalValue"}}, {"type": "object", "additionalProperties": {"$ref": "#/$defs/literalValue"}}]},
+    "binding": {"oneOf": [
+      {"type": "object", "additionalProperties": false, "required": ["from", "value"], "properties": {"from": {"const": "literal"}, "value": {"$ref": "#/$defs/literalValue"}}},
+      {"type": "object", "additionalProperties": false, "required": ["from", "name"], "properties": {"from": {"const": "parameter"}, "name": {"type": "string", "minLength": 1}}},
+      {"type": "object", "additionalProperties": false, "required": ["from", "step", "name"], "properties": {"from": {"const": "output"}, "step": {"type": "string", "minLength": 1}, "name": {"type": "string", "minLength": 1}}}
+    ]},
+    "controlBinding": {"oneOf": [
+      {"type": "object", "additionalProperties": false, "required": ["from", "name"], "properties": {"from": {"const": "parameter"}, "name": {"type": "string", "minLength": 1}}},
+      {"type": "object", "additionalProperties": false, "required": ["from", "step", "name"], "properties": {"from": {"const": "output"}, "step": {"type": "string", "minLength": 1}, "name": {"type": "string", "minLength": 1}}}
+    ]},
+    "itemBinding": {"type": "object", "additionalProperties": false, "required": ["from", "name"], "properties": {"from": {"const": "item"}, "name": {"type": "string", "minLength": 1}}},
+    "coreBinding": {"oneOf": [{"$ref": "#/$defs/binding"}, {"$ref": "#/$defs/itemBinding"}]},
+    "coreCondition": {"type": "object", "additionalProperties": false, "required": ["value", "operator"], "properties": {"value": {"$ref": "#/$defs/controlBinding"}, "operator": {"enum": ["is-true", "is-false", "equals", "not-equals", "contains", "greater-than", "greater-than-or-equal", "less-than", "less-than-or-equal"]}, "expected": {"$ref": "#/$defs/binding"}}},
+    "coreRepeat": {"type": "object", "additionalProperties": false, "required": ["item", "in", "maxIterations"], "properties": {"item": {"type": "string", "minLength": 1}, "in": {"$ref": "#/$defs/controlBinding"}, "maxIterations": {"type": "integer", "minimum": 1, "maximum": 1000}}},
+    "step": {"type": "object", "additionalProperties": false, "required": ["id", "execution", "action", "inputs", "outputs"], "properties": {
+      "id": {"type": "string", "minLength": 1}, "execution": {"enum": ["act", "read", "observe"]}, "action": {"type": "string", "minLength": 1},
+      "after": {"type": "array", "items": {"type": "string"}}, "requires": {"type": "array", "items": {"type": "string"}},
+      "when": {"$ref": "#/$defs/coreCondition"}, "forEach": {"$ref": "#/$defs/coreRepeat"},
+      "inputs": {"type": "object", "additionalProperties": {"$ref": "#/$defs/coreBinding"}}, "outputs": {"type": "object", "additionalProperties": {"$ref": "#/$defs/type"}}
+    }},
+    "supportingStep": {"type": "object", "additionalProperties": false, "required": ["id", "actor", "execution", "action", "inputs", "outputs"], "properties": {
+      "id": {"type": "string", "minLength": 1}, "actor": {"enum": ["App", "HC", "Device"]}, "execution": {"enum": ["act", "read", "observe"]}, "action": {"type": "string", "minLength": 1},
+      "after": {"type": "array", "items": {"type": "string"}}, "requires": {"type": "array", "items": {"type": "string"}},
+      "inputs": {"type": "object", "additionalProperties": {"$ref": "#/$defs/binding"}}, "outputs": {"type": "object", "additionalProperties": {"$ref": "#/$defs/type"}}
+    }},
+    "expectation": {"type": "object", "additionalProperties": false, "required": ["id", "assertion", "observation", "predicate"], "properties": {
+      "id": {"type": "string", "minLength": 1}, "assertion": {"type": "string", "minLength": 1},
+      "observation": {"type": "object", "additionalProperties": false, "required": ["source", "field"], "properties": {"source": {"type": "string"}, "field": {"type": "string"}}},
+      "predicate": {"type": "object", "additionalProperties": false, "required": ["operator"], "properties": {"operator": {"type": "string"}, "expected": {"$ref": "#/$defs/binding"}}},
+      "requires": {"type": "array", "items": {"type": "string"}}
+    }},
+    "evidence": {"type": "object", "additionalProperties": false, "required": ["id", "kind", "subject"], "properties": {"id": {"type": "string"}, "kind": {"type": "string"}, "subject": {"enum": ["App", "HC", "Device"]}, "required": {"type": "boolean"}}},
+    "actors": {"type": "object", "additionalProperties": false, "properties": {"App": {"type": "array", "items": {"$ref": "#/$defs/step"}}, "HC": {"type": "array", "items": {"$ref": "#/$defs/step"}}, "Device": {"type": "array", "items": {"$ref": "#/$defs/step"}}}, "minProperties": 1},
+    "actorExpectations": {"type": "object", "additionalProperties": false, "properties": {"App": {"type": "array", "items": {"$ref": "#/$defs/expectation"}}, "HC": {"type": "array", "items": {"$ref": "#/$defs/expectation"}}, "Device": {"type": "array", "items": {"$ref": "#/$defs/expectation"}}}},
+    "actorEvidence": {"type": "object", "additionalProperties": false, "properties": {"App": {"type": "array", "items": {"$ref": "#/$defs/evidence"}}, "HC": {"type": "array", "items": {"$ref": "#/$defs/evidence"}}, "Device": {"type": "array", "items": {"$ref": "#/$defs/evidence"}}}}
+  }
+}

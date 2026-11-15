@@ -570,6 +570,16 @@
         },
         {
           "type": "object",
+          "required": ["hcControl"],
+          "additionalProperties": false,
+          "properties": {
+            "hcControl": {
+              "$ref": "#/$defs/hcControlParams"
+            }
+          }
+        },
+        {
+          "type": "object",
           "required": ["hcGetLog"],
           "additionalProperties": false,
           "properties": {
@@ -584,6 +594,7 @@
           "maxProperties": 1,
           "allOf": [
             { "not": { "required": ["runFlow"] } },
+            { "not": { "required": ["hcControl"] } },
             { "not": { "required": ["hcGetLog"] } }
           ],
           "propertyNames": {
@@ -645,6 +656,29 @@
           }
         },
         "optional": { "type": "boolean", "default": false }
+      },
+      "additionalProperties": false
+    },
+    "hcControlParams": {
+      "type": "object",
+      "description": "mode defaults to verified-readback for legacy flows. Use dispatch-only when the scenario runtime schedules readback independently.",
+      "required": ["entity", "state"],
+      "properties": {
+        "entity": { "type": "string", "pattern": "^[0-9]+$" },
+        "state": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["idx", "value"],
+            "properties": {
+              "idx": { "type": "integer", "minimum": 0 },
+              "value": { "$ref": "#/$defs/value" }
+            },
+            "additionalProperties": false
+          }
+        },
+        "mode": { "enum": ["verified-readback", "dispatch-only"] }
       },
       "additionalProperties": false
     },

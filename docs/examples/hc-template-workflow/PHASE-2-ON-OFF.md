@@ -1,6 +1,15 @@
 # Phase 2 — Thiết kế bài On/Off và ma trận nghiệm thu
 
-Trạng thái: hoàn tất thiết kế offline ngày 2026-11-14; chưa triển khai schema/runtime,
+> **Trạng thái hiện hành 2026-11-15:** đây vẫn là baseline On/Off HC-only
+> local/mock, giữ core `0.5.0-draft` và các YAML example hiện có. Các bước 3.6-A–F
+> đã có code/tài liệu và kiểm tra offline; chi tiết lệnh/kết quả nằm trong runtime plan.
+> v2alpha1 validate/list tĩnh, chưa chạy qua CLI; `--live` hiện nhận pilot
+> v1alpha1 HC-only với một target và explicit mapping. Không tự thêm `app-hc`,
+> `matrix` hoặc `controlSurface` vào file baseline. Điều khiển cả nhóm cần hợp đồng
+> riêng, khác với điều khiển một công tắc. Fixture/mocked transport không phải
+> evidence live.
+
+Trạng thái lịch sử khi chốt: hoàn tất thiết kế offline ngày 2026-11-14; khi đó chưa triển khai schema/runtime,
 chưa chạy HC. Dùng [hợp đồng Phase 1](PHASE-1-CONTRACT.md) và core 0.5.0-draft.
 Hoàn tất tài liệu không đồng nghĩa target HC đã đủ mapping hoặc expectation đã PASS.
 

@@ -1,8 +1,8 @@
 use super::evidence::FlowRootAuthority;
 pub use super::evidence::{EvidenceBoundaryError, EvidenceRoot, EvidenceWriter};
-use super::types::{V3Capability, V3CommandRequirement};
 use super::ssh::MAX_LOG_BYTES;
 use super::types::V3Command;
+use super::types::{V3Capability, V3CommandRequirement};
 use crate::parser::types::{Platform, TestCommand, TestFlow};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -56,10 +56,7 @@ pub enum V3ValidationError {
     #[error("profile capability '{capability}' is unsupported or deferred in Phase 1")]
     DeferredCapability { capability: String },
     #[error("profile is missing required capability '{capability}' for command '{command}'")]
-    MissingCapability {
-        capability: String,
-        command: String,
-    },
+    MissingCapability { capability: String, command: String },
 }
 
 impl V3ValidationError {
@@ -110,15 +107,29 @@ pub struct V3Profile {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct V3Ssh {
+    #[serde(flatten)]
+    pub connection: SshConnectionSource,
+    /// Per-operation TCP/SSH I/O timeout; DNS and total retrieval time are not bounded.
+    pub timeout_ms: u64,
+    pub max_log_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum SshConnectionSource {
+    Direct(super::ssh::SshProfile),
+    Environment(SshEnvironment),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct SshEnvironment {
     pub host_env: String,
     pub port_env: String,
     pub username_env: String,
     pub private_key_path_env: String,
     pub passphrase_file_path_env: String,
     pub known_hosts_path_env: String,
-    /// Per-operation TCP/SSH I/O timeout; DNS and total retrieval time are not bounded.
-    pub timeout_ms: u64,
-    pub max_log_bytes: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -198,8 +209,15 @@ struct RawProfile {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct RawSsh {
+    host: Option<String>,
+    port: Option<u16>,
+    user: Option<String>,
+    private_key_file: Option<PathBuf>,
+    passphrase_file: Option<PathBuf>,
+    host_key_policy: Option<super::ssh::HostKeyPolicy>,
+    known_hosts_file: Option<PathBuf>,
     host_env: Option<String>,
     port_env: Option<String>,
     username_env: Option<String>,
@@ -271,13 +289,27 @@ pub fn load_profile(
             reason: error.to_string(),
         }
     })?;
-    let raw: RawProfile = serde_yaml::from_str(&content).map_err(|error| {
-        V3ValidationError::ProfileParse {
+    let raw: RawProfile =
+        serde_yaml::from_str(&content).map_err(|error| V3ValidationError::ProfileParse {
             profile: profile_ref.to_string(),
             reason: error.to_string(),
-        }
-    })?;
+        })?;
     let mut profile = build_profile(raw)?;
+    if let Some(V3Ssh {
+        connection: SshConnectionSource::Direct(ssh),
+        ..
+    }) = &mut profile.ssh
+    {
+        let parent = resolved_path.parent().unwrap_or(flow_dir);
+        for path in [&mut ssh.private_key_file, &mut ssh.passphrase_file]
+            .into_iter()
+            .chain(ssh.known_hosts_file.iter_mut())
+        {
+            if path.is_relative() {
+                *path = parent.join(&*path);
+            }
+        }
+    }
     let evidence_root = resolve_evidence_root(flow_dir, &profile.evidence.root)?;
     profile.evidence.root = evidence_root.path().to_string_lossy().into_owned();
 
@@ -412,12 +444,13 @@ fn contains_v3_commands(
                             reason: "runFlow child file was not found".to_string(),
                         });
                     }
-                    let child = crate::parser::yaml::parse_test_file(&child_path).map_err(|error| {
-                        V3ValidationError::ProfileParse {
-                            profile: child_path.display().to_string(),
-                            reason: error.to_string(),
-                        }
-                    })?;
+                    let child =
+                        crate::parser::yaml::parse_test_file(&child_path).map_err(|error| {
+                            V3ValidationError::ProfileParse {
+                                profile: child_path.display().to_string(),
+                                reason: error.to_string(),
+                            }
+                        })?;
                     if contains_v3_commands(&child_path, &child.commands, depth + 1)? {
                         return Ok(true);
                     }
@@ -460,12 +493,13 @@ fn collect_v3_commands(
                             reason: "runFlow child file was not found".to_string(),
                         });
                     }
-                    let child = crate::parser::yaml::parse_test_file(&child_path).map_err(|error| {
-                        V3ValidationError::ProfileParse {
-                            profile: child_path.display().to_string(),
-                            reason: error.to_string(),
-                        }
-                    })?;
+                    let child =
+                        crate::parser::yaml::parse_test_file(&child_path).map_err(|error| {
+                            V3ValidationError::ProfileParse {
+                                profile: child_path.display().to_string(),
+                                reason: error.to_string(),
+                            }
+                        })?;
                     collect_v3_commands(&child_path, &child.commands, output, depth + 1)?;
                 }
             }
@@ -515,23 +549,17 @@ fn build_profile(raw: RawProfile) -> Result<V3Profile, V3ValidationError> {
                 websocket_url: endpoint.websocket_url,
             })
         })?;
-    let auth = raw
-        .auth
-        .ok_or_else(|| missing("auth"))
-        .and_then(|auth| {
-            Ok(V3Auth {
-                mode: required_value(auth.mode, "auth.mode")?,
-            })
-        })?;
-    let capability_names = raw
-        .capabilities
-        .ok_or_else(|| missing("capabilities"))?;
+    let auth = raw.auth.ok_or_else(|| missing("auth")).and_then(|auth| {
+        Ok(V3Auth {
+            mode: required_value(auth.mode, "auth.mode")?,
+        })
+    })?;
+    let capability_names = raw.capabilities.ok_or_else(|| missing("capabilities"))?;
     let capabilities = capability_names
         .into_iter()
         .map(|capability| {
-            V3Capability::parse(&capability).ok_or(V3ValidationError::DeferredCapability {
-                capability,
-            })
+            V3Capability::parse(&capability)
+                .ok_or(V3ValidationError::DeferredCapability { capability })
         })
         .collect::<Result<Vec<_>, _>>()?;
     if capabilities.is_empty() {
@@ -596,15 +624,81 @@ fn build_profile(raw: RawProfile) -> Result<V3Profile, V3ValidationError> {
     let ssh = raw
         .ssh
         .map(|ssh| {
-            let host_env = required_env_reference(ssh.host_env, "ssh.hostEnv")?;
-            let port_env = required_env_reference(ssh.port_env, "ssh.portEnv")?;
-            let username_env = required_env_reference(ssh.username_env, "ssh.usernameEnv")?;
-            let private_key_path_env =
-                required_env_reference(ssh.private_key_path_env, "ssh.privateKeyPathEnv")?;
-            let passphrase_file_path_env =
-                required_env_reference(ssh.passphrase_file_path_env, "ssh.passphraseFilePathEnv")?;
-            let known_hosts_path_env =
-                required_env_reference(ssh.known_hosts_path_env, "ssh.knownHostsPathEnv")?;
+            use super::ssh::{HostKeyPolicy, SshProfile};
+            let has_direct = ssh.host.is_some()
+                || ssh.port.is_some()
+                || ssh.user.is_some()
+                || ssh.private_key_file.is_some()
+                || ssh.passphrase_file.is_some()
+                || ssh.known_hosts_file.is_some();
+            let has_env = ssh.host_env.is_some()
+                || ssh.port_env.is_some()
+                || ssh.username_env.is_some()
+                || ssh.private_key_path_env.is_some()
+                || ssh.passphrase_file_path_env.is_some()
+                || ssh.known_hosts_path_env.is_some();
+            if has_direct && has_env {
+                return Err(V3ValidationError::InvalidProfileReference {
+                    field: "ssh.connection".into(),
+                });
+            }
+            let connection = if has_direct {
+                let host = required_value(ssh.host, "ssh.host")?;
+                let port = ssh
+                    .port
+                    .filter(|port| *port > 0)
+                    .ok_or_else(|| missing("ssh.port"))?;
+                let user = required_value(ssh.user, "ssh.user")?;
+                let required_path = |path: Option<PathBuf>, field: &str| {
+                    path.filter(|path| !path.as_os_str().is_empty())
+                        .ok_or_else(|| missing(field))
+                };
+                let private_key_file = required_path(ssh.private_key_file, "ssh.privateKeyFile")?;
+                let passphrase_file = required_path(ssh.passphrase_file, "ssh.passphraseFile")?;
+                let host_key_policy = ssh
+                    .host_key_policy
+                    .unwrap_or(HostKeyPolicy::LabAcceptPresentedKey);
+                let known_hosts_file = if host_key_policy == HostKeyPolicy::Strict {
+                    Some(required_path(ssh.known_hosts_file, "ssh.knownHostsFile")?)
+                } else {
+                    ssh.known_hosts_file
+                };
+                SshConnectionSource::Direct(SshProfile {
+                    host,
+                    port,
+                    user,
+                    private_key_file,
+                    passphrase_file,
+                    host_key_policy,
+                    known_hosts_file,
+                })
+            } else {
+                // Preserve strict verification for existing environment-reference profiles.
+                if ssh.host_key_policy.is_some() {
+                    return Err(V3ValidationError::InvalidProfileReference {
+                        field: "ssh.hostKeyPolicy".into(),
+                    });
+                }
+                let host_env = required_env_reference(ssh.host_env, "ssh.hostEnv")?;
+                let port_env = required_env_reference(ssh.port_env, "ssh.portEnv")?;
+                let username_env = required_env_reference(ssh.username_env, "ssh.usernameEnv")?;
+                let private_key_path_env =
+                    required_env_reference(ssh.private_key_path_env, "ssh.privateKeyPathEnv")?;
+                let passphrase_file_path_env = required_env_reference(
+                    ssh.passphrase_file_path_env,
+                    "ssh.passphraseFilePathEnv",
+                )?;
+                let known_hosts_path_env =
+                    required_env_reference(ssh.known_hosts_path_env, "ssh.knownHostsPathEnv")?;
+                SshConnectionSource::Environment(SshEnvironment {
+                    host_env,
+                    port_env,
+                    username_env,
+                    private_key_path_env,
+                    passphrase_file_path_env,
+                    known_hosts_path_env,
+                })
+            };
             let timeout_ms = ssh.timeout_ms.ok_or_else(|| missing("ssh.timeoutMs"))?;
             if timeout_ms == 0 {
                 return Err(missing("ssh.timeoutMs"));
@@ -616,12 +710,7 @@ fn build_profile(raw: RawProfile) -> Result<V3Profile, V3ValidationError> {
                 return Err(missing("ssh.maxLogBytes"));
             }
             Ok(V3Ssh {
-                host_env,
-                port_env,
-                username_env,
-                private_key_path_env,
-                passphrase_file_path_env,
-                known_hosts_path_env,
+                connection,
                 timeout_ms,
                 max_log_bytes,
             })
@@ -677,16 +766,16 @@ fn validate_supported_value(
     Ok(())
 }
 
-fn validate_endpoint(
-    value: &str,
-    field: &str,
-    websocket: bool,
-) -> Result<(), V3ValidationError> {
+fn validate_endpoint(value: &str, field: &str, websocket: bool) -> Result<(), V3ValidationError> {
     if is_environment_reference(value) {
         return Ok(());
     }
 
-    let expected = if websocket { "ws:// or wss://" } else { "http:// or https://" };
+    let expected = if websocket {
+        "ws:// or wss://"
+    } else {
+        "http:// or https://"
+    };
     let parsed = reqwest::Url::parse(value).map_err(|_| V3ValidationError::InvalidEndpoint {
         field: field.to_string(),
         expected: expected.to_string(),
@@ -801,11 +890,12 @@ fn nearest_existing_ancestor(path: &Path, root: &str) -> Result<PathBuf, V3Valid
         match std::fs::symlink_metadata(candidate) {
             Ok(_) => return Ok(candidate.to_path_buf()),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                candidate = candidate.parent().ok_or_else(|| {
-                    V3ValidationError::InvalidEvidenceRoot {
-                        root: root.to_string(),
-                    }
-                })?;
+                candidate =
+                    candidate
+                        .parent()
+                        .ok_or_else(|| V3ValidationError::InvalidEvidenceRoot {
+                            root: root.to_string(),
+                        })?;
             }
             Err(_) => {
                 return Err(V3ValidationError::InvalidEvidenceRoot {

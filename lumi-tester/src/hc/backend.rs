@@ -1,4 +1,4 @@
-use super::command::HcCommand;
+use super::command::{HcCommand, HcStateUpdate};
 use super::result::{HcBackendResult, HcCapability};
 use crate::runner::context::TestContext;
 use serde::{Deserialize, Serialize};
@@ -87,6 +87,21 @@ pub trait HcProtocolBackend: Send {
 
     /// Execute one protocol-neutral HC command.
     fn execute(&mut self, command: &HcCommand, scope: &HcExecutionScope) -> HcBackendResult;
+
+    /// Dispatch a control without performing a state readback. Backends must
+    /// override this explicitly; falling back to `hcControl` would couple the
+    /// operation to legacy readback semantics.
+    fn dispatch_control(
+        &mut self,
+        _entity: &str,
+        _updates: &[HcStateUpdate],
+        _scope: &HcExecutionScope,
+    ) -> HcBackendResult {
+        HcBackendResult::blocked(
+            "unsupported_capability",
+            "dispatch-only HC control is unsupported by this backend",
+        )
+    }
 
     /// Release backend resources for a test flow.
     fn close(&mut self, context: &TestContext) -> HcBackendResult;

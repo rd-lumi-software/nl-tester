@@ -9,16 +9,17 @@ use lumi_tester::hc::backends::v3::runtime::evidence::{
 use lumi_tester::hc::backends::v3::runtime::http::{
     default_evidence, HcHttpAdapter, HttpMethod, HttpResponse, MockHttpTransport,
 };
+use lumi_tester::hc::backends::v3::runtime::profile::V3Ssh;
 use lumi_tester::hc::backends::v3::runtime::result::{
     classify_health, readback_matches, EvidenceTier, RequestedChange, V3Category, V3Result,
     V3Status,
 };
-use lumi_tester::hc::backends::v3::runtime::profile::V3Ssh;
 use lumi_tester::hc::backends::v3::runtime::ssh::{
     LogFileData, LogFileReader, LogReadError, RestrictedLogReader, SftpTransport,
 };
 use lumi_tester::hc::backends::v3::runtime::types::{
-    V3Command, V3EntityParams, V3ExpectParams, V3IndexedValue, V3StateParams, V3SubscribeParams,
+    parse_v3_command, V3Capability, V3Command, V3EntityParams, V3ExpectParams, V3IndexedValue,
+    V3StateParams, V3SubscribeParams,
 };
 use lumi_tester::hc::backends::v3::runtime::websocket::{
     HcWsAdapter, HcWsError, MockWebSocketTransport, WsConnection, WsTransport, WsTransportError,
@@ -63,12 +64,17 @@ fn sftp_log_reader_uses_fake_transport_and_rejects_unsafe_remote_paths() {
     let calls = transport.calls.clone();
     let reader = RestrictedLogReader::new(
         V3Ssh {
-            host_env: "TEST_HC_HOST".into(),
-            port_env: "TEST_HC_PORT".into(),
-            username_env: "TEST_HC_USERNAME".into(),
-            private_key_path_env: "TEST_HC_PRIVATE_KEY_PATH".into(),
-            passphrase_file_path_env: "TEST_HC_PASSPHRASE_FILE_PATH".into(),
-            known_hosts_path_env: "TEST_HC_KNOWN_HOSTS_PATH".into(),
+            connection:
+                lumi_tester::hc::backends::v3::runtime::profile::SshConnectionSource::Environment(
+                    lumi_tester::hc::backends::v3::runtime::profile::SshEnvironment {
+                        host_env: "TEST_HC_HOST".into(),
+                        port_env: "TEST_HC_PORT".into(),
+                        username_env: "TEST_HC_USERNAME".into(),
+                        private_key_path_env: "TEST_HC_PRIVATE_KEY_PATH".into(),
+                        passphrase_file_path_env: "TEST_HC_PASSPHRASE_FILE_PATH".into(),
+                        known_hosts_path_env: "TEST_HC_KNOWN_HOSTS_PATH".into(),
+                    },
+                ),
             timeout_ms: 1000,
             max_log_bytes: 64,
         },
@@ -328,6 +334,52 @@ fn v3_backend_maps_all_protocol_neutral_commands_to_legacy_e2e_commands() {
             expected
         );
     }
+}
+
+#[test]
+fn hc_control_dispatch_mode_is_distinct_and_legacy_mode_keeps_readback() {
+    let legacy_params = serde_yaml::from_str::<serde_yaml::Value>(
+        "entity: '42'\nstate: [{idx: 0, value: true}]",
+    )
+    .unwrap();
+    let legacy = parse_v3_command("hcControl", &legacy_params)
+        .unwrap()
+        .unwrap();
+    assert_eq!(legacy.display_name(), "hcControl");
+    assert_eq!(
+        legacy.required_capabilities(),
+        vec![V3Capability::DeviceControl, V3Capability::DeviceState]
+    );
+
+    let dispatch_params = serde_yaml::from_str::<serde_yaml::Value>(
+        "entity: '42'\nstate: [{idx: 0, value: true}]\nmode: dispatch-only",
+    )
+    .unwrap();
+    let dispatch = parse_v3_command("hcControl", &dispatch_params)
+        .unwrap()
+        .unwrap();
+    assert_eq!(dispatch.display_name(), "hcControl");
+    assert_eq!(
+        dispatch.required_capabilities(),
+        vec![V3Capability::DeviceControl]
+    );
+    assert!(matches!(
+        V3HcProtocolBackend::map_dispatch_command(
+            "42",
+            &[HcStateUpdate::Indexed {
+                idx: 0,
+                value: json!(true),
+            }],
+        )
+        .unwrap(),
+        V3Command::HcDispatch(_)
+    ));
+
+    let unsupported_mode = serde_yaml::from_str::<serde_yaml::Value>(
+        "entity: '42'\nstate: [{idx: 0, value: true}]\nmode: maybe",
+    )
+    .unwrap();
+    assert!(parse_v3_command("hcControl", &unsupported_mode).is_err());
 }
 
 #[test]
@@ -646,6 +698,38 @@ async fn http_control_requires_bounded_readback_and_normalized_evidence() {
         .evidence()
         .iter()
         .any(|record| record.kind == "normalized_state"));
+}
+
+#[tokio::test]
+async fn http_dispatch_only_sends_one_post_without_readback() {
+    let mock = MockHttpTransport::new([Ok(HttpResponse {
+        status: 200,
+        body: r#"{"status":true}"#.into(),
+    })]);
+    let inspect = mock.clone();
+    let mut http = HcHttpAdapter::new(
+        mock,
+        "http://hc.test",
+        Duration::from_millis(50),
+        2,
+        default_evidence(4096, 20).unwrap(),
+    )
+    .unwrap();
+
+    let response = http
+        .dispatch(
+            &DecimalId::from_u64(42),
+            &[lumi_tester::hc::backends::v3::runtime::http::ControlChange {
+                idx: 0,
+                value: Value::Bool(true),
+            }],
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.body["status"], true);
+    assert_eq!(inspect.requests().len(), 1);
+    assert_eq!(inspect.requests()[0].method, HttpMethod::Post);
 }
 
 #[tokio::test]

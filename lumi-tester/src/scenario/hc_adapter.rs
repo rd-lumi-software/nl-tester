@@ -2,9 +2,7 @@ use crate::hc::backends::v3::runtime::canonical::{CanonicalEntity, DecimalId, Sl
 use crate::hc::backends::v3::runtime::http::{
     ControlChange, ControlDispatchResponse, HcHttpAdapter, HcHttpError, HttpTransport,
 };
-use crate::hc::backends::v3::runtime::ssh::{
-    read_bounded, LogFileData, LogReadError, MAX_LOG_BYTES,
-};
+use crate::hc::backends::v3::runtime::ssh::{read_ssh_log, LogFileData, LogReadError};
 use crate::hc::backends::v3::runtime::types::validate_remote_log_path;
 use crate::hc::backends::v3::runtime::websocket::{
     HcWsAdapter, HcWsError, WsTextWindowSummary, WsTransport, WsWindowEnd,
@@ -12,36 +10,19 @@ use crate::hc::backends::v3::runtime::websocket::{
 use crate::scenario::collector::{
     RawArtifactStore, RawCollectionSummary, RawCollectorError, RawStreamCollector,
 };
-use crate::scenario::{HostKeyPolicy, SshProfile, SymbolicWorkloadValue, WorkloadValue};
+use crate::scenario::{SshProfile, SymbolicWorkloadValue, WorkloadValue};
 use serde_json::Value;
-use ssh2::{CheckResult, KnownHostFileKind, Session};
+
 use std::collections::BTreeMap;
-use std::io;
-use std::net::{TcpStream, ToSocketAddrs};
-use std::path::Path;
+
 use std::time::{Duration, Instant};
 use thiserror::Error;
 
 const DEFAULT_SSH_TIMEOUT: Duration = Duration::from_secs(10);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CapabilityValueType {
-    Boolean,
-}
+pub use crate::scenario::types::CapabilityValueType;
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct CapabilityMapping {
-    pub capability: String,
-    pub protocol: String,
-    pub cell_model_id: String,
-    /// Explicit command input index from a code-owned protocol mapping.
-    pub input_idx: u64,
-    /// Explicit position in the HC state vector; never inferred from cell_idx.
-    pub state_vector_index: u64,
-    pub value_type: CapabilityValueType,
-    pub allowed_values: Vec<Value>,
-    pub source: String,
-}
+pub use crate::scenario::types::CapabilityMapping;
 
 #[derive(Debug, Clone, Default)]
 pub struct HcCapabilityRegistry {
@@ -145,19 +126,7 @@ pub enum TargetPrepareError {
     ValueOutsideContract,
 }
 
-pub fn host_key_policy_accepts(
-    policy: &HostKeyPolicy,
-    presented_key_exists: bool,
-    known_hosts_matches: bool,
-) -> bool {
-    if !presented_key_exists {
-        return false;
-    }
-    match policy {
-        HostKeyPolicy::Strict => known_hosts_matches,
-        HostKeyPolicy::LabAcceptPresentedKey => true,
-    }
-}
+pub use crate::hc::backends::v3::runtime::ssh::host_key_policy_accepts;
 
 pub fn prepare_target(
     entity: &CanonicalEntity,
@@ -236,10 +205,10 @@ fn failed_target(
 }
 
 fn value_matches(mapping: &CapabilityMapping, value: &Value) -> bool {
-    let type_matches = match mapping.value_type {
-        CapabilityValueType::Boolean => value.is_boolean(),
-    };
-    type_matches && (mapping.allowed_values.is_empty() || mapping.allowed_values.contains(value))
+    mapping.value_type == CapabilityValueType::Boolean
+        && value.is_boolean()
+        && !mapping.allowed_values.is_empty()
+        && mapping.allowed_values.contains(value)
 }
 
 pub async fn dispatch_target<T: HttpTransport>(
@@ -365,84 +334,7 @@ impl HcGetLogTransport for Ssh2HcGetLogTransport {
         remote_path: &str,
         max_bytes: u64,
     ) -> Result<LogFileData, LogReadError> {
-        validate_remote_log_path(remote_path).map_err(|_| LogReadError::InvalidPath)?;
-        if max_bytes == 0 || max_bytes > MAX_LOG_BYTES {
-            return Err(LogReadError::InvalidLimit);
-        }
-        if ssh.host.trim().is_empty() || ssh.user.trim().is_empty() || ssh.port == 0 {
-            return Err(LogReadError::InvalidConfiguration);
-        }
-
-        let address = (ssh.host.as_str(), ssh.port)
-            .to_socket_addrs()
-            .map_err(|_| LogReadError::TransportFailed)?
-            .next()
-            .ok_or(LogReadError::TransportFailed)?;
-        let stream = TcpStream::connect_timeout(&address, self.timeout).map_err(|error| {
-            if error.kind() == io::ErrorKind::TimedOut {
-                LogReadError::Timeout
-            } else {
-                LogReadError::TransportFailed
-            }
-        })?;
-        stream
-            .set_read_timeout(Some(self.timeout))
-            .map_err(|_| LogReadError::TransportFailed)?;
-        stream
-            .set_write_timeout(Some(self.timeout))
-            .map_err(|_| LogReadError::TransportFailed)?;
-
-        let mut session = Session::new().map_err(|_| LogReadError::TransportFailed)?;
-        session.set_timeout(self.timeout.as_millis() as u32);
-        session.set_tcp_stream(stream);
-        session
-            .handshake()
-            .map_err(|_| LogReadError::TransportFailed)?;
-        verify_profile_host_key(&session, ssh)?;
-
-        let passphrase = std::fs::read_to_string(&ssh.passphrase_file)
-            .map_err(|_| LogReadError::AuthenticationFailed)?;
-        let passphrase = passphrase.trim_end_matches(['\r', '\n']);
-        session
-            .userauth_pubkey_file(&ssh.user, None, &ssh.private_key_file, Some(passphrase))
-            .map_err(|_| LogReadError::AuthenticationFailed)?;
-        if !session.authenticated() {
-            return Err(LogReadError::AuthenticationFailed);
-        }
-
-        let sftp = session.sftp().map_err(|_| LogReadError::TransportFailed)?;
-        let file = sftp
-            .open(Path::new(remote_path))
-            .map_err(|_| LogReadError::RemoteReadFailed)?;
-        read_bounded(file, max_bytes)
-    }
-}
-
-fn verify_profile_host_key(session: &Session, profile: &SshProfile) -> Result<(), LogReadError> {
-    let (key, _) = session.host_key().ok_or(LogReadError::HostKeyRejected)?;
-    let known_hosts_matches = match profile.host_key_policy {
-        HostKeyPolicy::LabAcceptPresentedKey => false,
-        HostKeyPolicy::Strict => {
-            let path = profile
-                .known_hosts_file
-                .as_deref()
-                .ok_or(LogReadError::HostKeyRejected)?;
-            let mut known_hosts = session
-                .known_hosts()
-                .map_err(|_| LogReadError::HostKeyRejected)?;
-            known_hosts
-                .read_file(path, KnownHostFileKind::OpenSSH)
-                .map_err(|_| LogReadError::HostKeyRejected)?;
-            matches!(
-                known_hosts.check_port(&profile.host, profile.port, key),
-                CheckResult::Match
-            )
-        }
-    };
-    if host_key_policy_accepts(&profile.host_key_policy, true, known_hosts_matches) {
-        Ok(())
-    } else {
-        Err(LogReadError::HostKeyRejected)
+        read_ssh_log(ssh, self.timeout, remote_path, max_bytes)
     }
 }
 

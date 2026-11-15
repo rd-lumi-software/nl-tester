@@ -1,5 +1,10 @@
 # HC Orchestration Rules
 
+> Legacy reference: discovery/coverage below belongs to older canonical HC flows
+> and plan contracts. It does not authorize discovery for offline authoring or
+> change reusable-scenario policies. Use workflow.md and safety-and-evidence.md
+> for the current default; verify routes/mappings against the selected adapter.
+
 Use this reference when the target is a real HC gateway. Execution details
 remain in `lumi-tester-agent`'s `references/hc-execution.md`; this file covers
 higher-level decisions around discovery and coverage.

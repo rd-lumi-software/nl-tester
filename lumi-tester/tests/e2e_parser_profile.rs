@@ -1,5 +1,5 @@
 use lumi_tester::hc::backends::v3::runtime::profile::{
-    load_profile, validate_flow, V3ValidationError, EvidenceBoundaryError,
+    load_profile, validate_flow, EvidenceBoundaryError, V3ValidationError,
 };
 use lumi_tester::hc::backends::v3::runtime::types::{V3Capability, V3Command};
 use lumi_tester::parser::types::{Platform, TestCommand};
@@ -159,7 +159,11 @@ fn parses_valid_lumi_hc_flow_with_stable_commands_and_requirements() {
     assert_eq!(flow.default_timeout_ms, Some(15000));
     assert_eq!(flow.tags, vec!["smoke", "device-control"]);
 
-    let names: Vec<_> = flow.commands.iter().map(TestCommand::display_name).collect();
+    let names: Vec<_> = flow
+        .commands
+        .iter()
+        .map(TestCommand::display_name)
+        .collect();
     assert_eq!(
         names,
         vec![
@@ -173,7 +177,10 @@ fn parses_valid_lumi_hc_flow_with_stable_commands_and_requirements() {
             "wsSnapshot"
         ]
     );
-    assert!(matches!(flow.commands[0], TestCommand::V3(V3Command::HcHealth)));
+    assert!(matches!(
+        flow.commands[0],
+        TestCommand::V3(V3Command::HcHealth)
+    ));
 
     let metadata = validate_flow(&flow_path, &flow).unwrap();
     assert_eq!(metadata.required_capabilities.len(), 5);
@@ -186,10 +193,7 @@ fn parses_valid_lumi_hc_flow_with_stable_commands_and_requirements() {
         .unwrap();
     assert_eq!(
         control_requirements.capabilities,
-        vec![
-            V3Capability::DeviceControl,
-            V3Capability::DeviceState,
-        ]
+        vec![V3Capability::DeviceControl, V3Capability::DeviceState,]
     );
 
     let _ = fs::remove_dir_all(dir);
@@ -254,6 +258,67 @@ fn requires_ssh_profile_configuration_for_hc_get_log() {
     assert_eq!(error.code(), "missing_profile_field");
     assert!(error.to_string().contains("ssh."));
 
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn direct_ssh_profile_defaults_to_lab_and_resolves_files_from_profile_directory() {
+    let dir = temp_flow_dir("direct-ssh");
+    fs::create_dir_all(dir.join("profiles")).unwrap();
+    let ssh = "\nssh:\n  host: 10.10.61.237\n  port: 22\n  user: root\n  privateKeyFile: hcg1_lumi\n  passphraseFile: passpharse.txt\n  timeoutMs: 10000\n  maxLogBytes: 1048576\n";
+    fs::write(
+        dir.join("profiles/hc.yaml"),
+        format!("{VALID_PROFILE}{ssh}"),
+    )
+    .unwrap();
+    let loaded = load_profile(&dir.join("logs.yaml"), "profiles/hc.yaml").unwrap();
+    let serialized = serde_yaml::to_string(&loaded.profile).unwrap();
+    assert!(serialized.contains("lab-accept-presented-key"));
+    let roundtrip: lumi_tester::hc::backends::v3::runtime::profile::V3Profile =
+        serde_yaml::from_str(&serialized).unwrap();
+    assert_eq!(
+        roundtrip.ssh.unwrap().resolve_connection().unwrap().port,
+        22
+    );
+    assert!(serialized.contains("hcg1_lumi"));
+    assert!(!serialized.contains("knownHosts"));
+    let config = loaded.profile.ssh.unwrap().resolve_connection().unwrap();
+    assert_eq!(config.private_key_file, dir.join("profiles/hcg1_lumi"));
+    assert_eq!(config.passphrase_file, dir.join("profiles/passpharse.txt"));
+    let flow_path = dir.join("logs.yaml");
+    let flow = parse_yaml_content(
+        "platform: lumi_hc\nprofile: profiles/hc.yaml\n---\n- hcGetLog:\n    files:\n      - { name: service, path: /tmp/service.log }\n",
+        &flow_path,
+    ).unwrap();
+    validate_flow(&flow_path, &flow).unwrap();
+    let strict =
+        format!("{VALID_PROFILE}{ssh}  hostKeyPolicy: strict\n  knownHostsFile: known_hosts\n");
+    fs::write(dir.join("profiles/hc.yaml"), strict).unwrap();
+    let loaded = load_profile(&flow_path, "profiles/hc.yaml").unwrap();
+    let strict = loaded.profile.ssh.unwrap().resolve_connection().unwrap();
+    assert_eq!(
+        strict.known_hosts_file,
+        Some(dir.join("profiles/known_hosts"))
+    );
+    assert_eq!(
+        strict.host_key_policy,
+        lumi_tester::scenario::HostKeyPolicy::Strict
+    );
+    // These files deliberately do not exist: loading must never open credentials.
+    for invalid in [
+        format!("{ssh}  hostKeyPolicy: strict\n"),
+        format!("{ssh}  hostEnv: SOME_HOST\n"),
+        format!("{ssh}  typoField: value\n"),
+        ssh.replace("port: 22", "port: 0"),
+        ssh.replace("  user: root\n", ""),
+    ] {
+        fs::write(
+            dir.join("profiles/hc.yaml"),
+            format!("{VALID_PROFILE}{invalid}"),
+        )
+        .unwrap();
+        assert!(load_profile(&dir.join("logs.yaml"), "profiles/hc.yaml").is_err());
+    }
     let _ = fs::remove_dir_all(dir);
 }
 
@@ -445,10 +510,7 @@ fn accepts_lexically_normalized_flow_directory_for_evidence_root() {
     let dir = temp_flow_dir("lexical-flow-root");
     fs::create_dir_all(dir.join("nested")).unwrap();
     fs::write(dir.join("hc.yaml"), VALID_PROFILE).unwrap();
-    let flow_path = dir
-        .join("nested")
-        .join("..")
-        .join("device-control.yaml");
+    let flow_path = dir.join("nested").join("..").join("device-control.yaml");
     let flow = parse_yaml_content(&valid_flow("hc.yaml"), &flow_path).unwrap();
 
     validate_flow(&flow_path, &flow).unwrap();
@@ -553,7 +615,9 @@ fn evidence_writer_rejects_reparse_point_at_create_boundary() {
         );
     }
 
-    let error = writer.create_raw_file(Path::new("escaped.json")).unwrap_err();
+    let error = writer
+        .create_raw_file(Path::new("escaped.json"))
+        .unwrap_err();
     assert!(matches!(error, EvidenceBoundaryError::Io(_)));
     assert!(!outside.join("escaped.json").exists());
 
@@ -563,10 +627,7 @@ fn evidence_writer_rejects_reparse_point_at_create_boundary() {
 }
 
 #[test]
-#[cfg_attr(
-    not(windows),
-    ignore = "requires Windows directory junction support"
-)]
+#[cfg_attr(not(windows), ignore = "requires Windows directory junction support")]
 fn rejects_existing_ancestor_directory_link_before_new_evidence_leaf() {
     let dir = temp_flow_dir("linked-evidence-root");
     let target = dir.join("target");
@@ -596,10 +657,7 @@ fn rejects_existing_ancestor_directory_link_before_new_evidence_leaf() {
 }
 
 #[test]
-#[cfg_attr(
-    not(windows),
-    ignore = "requires Windows directory junction support"
-)]
+#[cfg_attr(not(windows), ignore = "requires Windows directory junction support")]
 fn rejects_dangling_ancestor_directory_link_before_new_evidence_leaf() {
     let dir = temp_flow_dir("dangling-linked-evidence-root");
     let target = dir.join("target");
@@ -694,7 +752,14 @@ fn rejects_invalid_endpoint_schemes() {
     ] {
         let dir = temp_flow_dir("endpoint-scheme");
         let profile = VALID_PROFILE.replace(
-            &format!("  {field}: \"${{LUMI_HC_{}}}\"\n", if field == "baseUrl" { "BASE_URL" } else { "WS_URL" }),
+            &format!(
+                "  {field}: \"${{LUMI_HC_{}}}\"\n",
+                if field == "baseUrl" {
+                    "BASE_URL"
+                } else {
+                    "WS_URL"
+                }
+            ),
             &format!("  {field}: \"{replacement}\"\n"),
         );
         fs::write(dir.join("hc.yaml"), profile).unwrap();
@@ -711,10 +776,7 @@ fn rejects_invalid_endpoint_schemes() {
 #[test]
 fn requires_target_metadata_in_profile() {
     let dir = temp_flow_dir("target-metadata");
-    let profile = VALID_PROFILE.replace(
-        "target:\n  chip: unknown\n  firmware: unknown\n",
-        "",
-    );
+    let profile = VALID_PROFILE.replace("target:\n  chip: unknown\n  firmware: unknown\n", "");
     fs::write(dir.join("hc.yaml"), profile).unwrap();
     let flow_path = dir.join("device-control.yaml");
     let flow = parse_yaml_content(&valid_flow("hc.yaml"), &flow_path).unwrap();
@@ -757,13 +819,10 @@ profile: hc.yaml
 fn rejects_incomplete_evidence_redaction_fields() {
     let dir = temp_flow_dir("incomplete-redaction");
     let profile_path = dir.join("hc.yaml");
-    let incomplete_profile =
-        VALID_PROFILE.replace(", token", "").replace("authorization, cookie", "authorization");
-    fs::write(
-        &profile_path,
-        incomplete_profile,
-    )
-    .unwrap();
+    let incomplete_profile = VALID_PROFILE
+        .replace(", token", "")
+        .replace("authorization, cookie", "authorization");
+    fs::write(&profile_path, incomplete_profile).unwrap();
     let flow_path = dir.join("device-control.yaml");
     let flow = parse_yaml_content(&valid_flow("hc.yaml"), &flow_path).unwrap();
 
@@ -865,7 +924,11 @@ fn emits_structured_v3_cli_json() {
         .args(["validate", flow_path.to_str().unwrap(), "--json"])
         .output()
         .unwrap();
-    assert!(validate.status.success(), "{}", String::from_utf8_lossy(&validate.stderr));
+    assert!(
+        validate.status.success(),
+        "{}",
+        String::from_utf8_lossy(&validate.stderr)
+    );
     let validate_json: serde_json::Value = serde_json::from_slice(&validate.stdout).unwrap();
     assert_eq!(validate_json["valid"], true);
     assert_eq!(validate_json["files"][0]["platform"], "lumi_hc");
@@ -879,7 +942,11 @@ fn emits_structured_v3_cli_json() {
         .args(["list", flow_path.to_str().unwrap(), "--json"])
         .output()
         .unwrap();
-    assert!(list.status.success(), "{}", String::from_utf8_lossy(&list.stderr));
+    assert!(
+        list.status.success(),
+        "{}",
+        String::from_utf8_lossy(&list.stderr)
+    );
     let list_json: serde_json::Value = serde_json::from_slice(&list.stdout).unwrap();
     assert_eq!(list_json["files"][0]["commandCount"], 8);
     assert_eq!(list_json["files"][0]["commands"][7]["name"], "wsSnapshot");
@@ -931,7 +998,10 @@ profile: hc.yaml
     let combined = format!("{stdout}\n{stderr}");
 
     assert!(!output.status.success(), "{combined}");
-    assert!(combined.contains("Multi-target status: Blocked"), "{combined}");
+    assert!(
+        combined.contains("Multi-target status: Blocked"),
+        "{combined}"
+    );
     assert!(output_dir.join("test-results.json").is_file());
     assert!(output_dir.join("events.jsonl").is_file());
 
@@ -941,7 +1011,10 @@ profile: hc.yaml
     assert_eq!(report["flows"][0]["commands"][0]["commandName"], "hcHealth");
     assert_eq!(report["status"], "blocked");
     assert_eq!(report["flows"][0]["status"]["type"], "failed");
-    assert_eq!(report["flows"][0]["commands"][0]["status"]["type"], "skipped");
+    assert_eq!(
+        report["flows"][0]["commands"][0]["status"]["type"],
+        "skipped"
+    );
     assert_eq!(report["flows"][0]["evidenceTier"], "real_preflight");
     assert!(report["operations"][0]["result"]["rawEvidence"]["action"].is_null());
     assert!(report["operations"][0]["result"]["rawEvidence"]["readback"].is_null());
@@ -964,7 +1037,10 @@ fn prints_human_list_errors_with_paths_and_reasons() {
         .unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains(flow_path.to_str().unwrap()), "{stdout}");
-    assert!(stdout.contains("not found") || stdout.contains("missing"), "{stdout}");
+    assert!(
+        stdout.contains("not found") || stdout.contains("missing"),
+        "{stdout}"
+    );
     assert!(!output.status.success());
 
     let _ = fs::remove_dir_all(dir);
@@ -1037,7 +1113,8 @@ fn recursive_hc_profile_validation_reaches_selected_child_flow() {
     )
     .unwrap();
     let flow_path = dir.join("parent.yaml");
-    let parent_yaml = "platform: lumi_hc\nprofile: hc.yaml\n---\n- runFlow:\n    path: child.yaml\n";
+    let parent_yaml =
+        "platform: lumi_hc\nprofile: hc.yaml\n---\n- runFlow:\n    path: child.yaml\n";
     fs::write(&flow_path, parent_yaml).unwrap();
     let flow = parse_yaml_content(parent_yaml, &flow_path).unwrap();
 
@@ -1076,7 +1153,11 @@ fn list_exposes_selected_child_commands_with_root_rerun_index() {
         .args(["list", flow_path.to_str().unwrap(), "--json"])
         .output()
         .unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     let children = report["files"][0]["commands"][1]["children"]
         .as_array()
