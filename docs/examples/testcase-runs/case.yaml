@@ -1,0 +1,32 @@
+name: Explicit inputs and reusable child flows
+data:
+  payload: {device: example-01, enabled: true, level: 80}
+components:
+  Sender:
+    action:
+      prepare:
+        flow: flows/prepare.yaml
+        with: {payload: "${data.payload}"}
+  Observer:
+    expect:
+      correct:
+        flow: flows/check.yaml
+        with:
+          actual: "${outputs.Sender.action.prepare.payload}"
+          expected: "${data.payload}"
+  Lab:
+    action:
+      finish:
+        flow: flows/finish.yaml
+runs:
+  full:
+    steps:
+      1: Sender.action.prepare
+      3: Observer.expect.correct
+    cleanup:
+      1: Lab.action.finish
+  prepare_only:
+    steps:
+      1: Sender.action.prepare
+    cleanup:
+      1: Lab.action.finish

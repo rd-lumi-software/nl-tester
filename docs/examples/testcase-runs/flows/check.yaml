@@ -1,0 +1,6 @@
+platform: protocol
+input: {}
+---
+- assertValue:
+    actual: "${input.actual}"
+    equals: "${input.expected}"

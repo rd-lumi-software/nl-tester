@@ -124,6 +124,7 @@ function Install-CodexSkill {
         "references/hardware.md",
         "references/headers.csv",
         "references/index.md",
+        "references/authoring-guide.md",
         "references/patterns.md",
         "references/requirements-example/cases.csv",
         "references/requirements-example/requirements/auth.yaml",

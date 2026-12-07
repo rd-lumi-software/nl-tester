@@ -25,7 +25,7 @@ enum Commands {
         /// Path to test file or directory
         path: PathBuf,
 
-        /// Target platform (android, android_auto, ios, web, macos, windows).
+        /// Target platform (android, android_auto, ios, web, macos, windows, protocol).
         /// Parsed from file if not provided.
         #[arg(short, long)]
         platform: Option<String>,
@@ -86,6 +86,10 @@ enum Commands {
         #[arg(long, alias = "data-file")]
         data: Option<PathBuf>,
 
+        /// Select a named run in a component testcase
+        #[arg(long = "run")]
+        run_name: Option<String>,
+
         /// Execution speed profile override (turbo, fast, normal, safe)
         #[arg(long)]
         speed: Option<String>,
@@ -120,6 +124,14 @@ enum Commands {
         /// Print machine-readable JSON
         #[arg(long, default_value = "false")]
         json: bool,
+
+        /// Select a named testcase run (otherwise inspect all runs)
+        #[arg(long = "run")]
+        run_name: Option<String>,
+
+        /// Validate each JSON/CSV record overlaid on testcase data
+        #[arg(long)]
+        data: Option<PathBuf>,
     },
 
     /// List discovered test files and command indexes without running tests
@@ -130,6 +142,14 @@ enum Commands {
         /// Print machine-readable JSON
         #[arg(long, default_value = "false")]
         json: bool,
+
+        /// Select a named testcase run (otherwise list all runs)
+        #[arg(long = "run")]
+        run_name: Option<String>,
+
+        /// Inspect each JSON/CSV record overlaid on testcase data
+        #[arg(long)]
+        data: Option<PathBuf>,
     },
 
     /// Compute SRS requirements coverage from a `requirements/index.yaml`
@@ -715,8 +735,45 @@ async fn async_main() -> anyhow::Result<()> {
             command_name,
             repeat,
             data,
+            run_name,
             speed,
         } => {
+            if path.is_file() && lumi_tester::components::model::is_component(&path)? {
+                anyhow::ensure!(
+                    platform.is_none() && device.is_empty() && !parallel && !continue_on_failure
+                        && !record && !snapshot && !report && tags.is_none() && speed.is_none()
+                        && command_index.is_none() && from_command_index.is_none()
+                        && command_name.is_none() && repeat == 1,
+                    "component testcase supports --run, --data, --output and --events-jsonl; run.json is always written; UI/legacy run options must be declared in flows"
+                );
+                if let Some(data) = data {
+                    let records = lumi_tester::components::data::read_records(&data)?;
+                    lumi_tester::components::run_records(
+                        &path,
+                        run_name.as_deref(),
+                        &records,
+                        &output,
+                        events_jsonl,
+                    )
+                    .await?;
+                    println!("Testcase dataset: {} record(s) passed", records.len());
+                } else {
+                    let result = lumi_tester::components::run_selected(
+                        &path,
+                        run_name.as_deref(),
+                        None,
+                        &output,
+                        events_jsonl,
+                    )
+                    .await?;
+                    println!("Component testcase: {} ({})", result.name, result.status);
+                }
+                return Ok(());
+            }
+            anyhow::ensure!(
+                run_name.is_none(),
+                "--run requires a component testcase file"
+            );
             if let Some(ref s) = speed {
                 std::env::set_var("LUMI_SPEED", s);
             }
@@ -725,6 +782,9 @@ async fn async_main() -> anyhow::Result<()> {
             } else {
                 detect_platform(&path)?.unwrap_or_else(|| "android".to_string())
             };
+            if platform_val == "protocol" && speed.is_some() {
+                anyhow::bail!("platform protocol does not support --speed");
+            }
 
             println!(
                 "{} Running tests from: {}",
@@ -818,16 +878,26 @@ async fn async_main() -> anyhow::Result<()> {
             report::generate_report(&results, &format, output.as_deref()).await?;
         }
 
-        Commands::Validate { path, json } => {
-            let result = validate_test_files(&path);
+        Commands::Validate {
+            path,
+            json,
+            run_name,
+            data,
+        } => {
+            let result = validate_test_files_selected(&path, run_name.as_deref(), data.as_deref());
             print_validation_result(&result, json)?;
             if !result.valid {
                 anyhow::bail!("validation failed");
             }
         }
 
-        Commands::List { path, json } => {
-            let result = list_test_files(&path)?;
+        Commands::List {
+            path,
+            json,
+            run_name,
+            data,
+        } => {
+            let result = list_test_files_selected(&path, run_name.as_deref(), data.as_deref())?;
             print_list_result(&result, json)?;
         }
 
@@ -966,11 +1036,8 @@ async fn async_main() -> anyhow::Result<()> {
                     Vec::new()
                 };
                 let ide_selector = ide.map(ExtensionIde::selector);
-                lumi_tester::updater::install_latest_extension(
-                    &repo,
-                    ide_selector.as_deref(),
-                )
-                .await?;
+                lumi_tester::updater::install_latest_extension(&repo, ide_selector.as_deref())
+                    .await?;
                 if !ai_clients.is_empty() {
                     ai::install(ai::AiInstallOptions {
                         repo,
@@ -1082,7 +1149,10 @@ async fn async_main() -> anyhow::Result<()> {
                     ("Codex skill", &codex_skill),
                     ("Claude skill", &claude_skill),
                     ("Antigravity skill (global)", &antigravity_global_skill),
-                    ("Antigravity skill (workspace)", &antigravity_workspace_skill),
+                    (
+                        "Antigravity skill (workspace)",
+                        &antigravity_workspace_skill,
+                    ),
                 ] {
                     if let Some(p) = dir {
                         let marker = if p.exists() { "✓".green() } else { "✗".dimmed() };
@@ -1414,8 +1484,9 @@ async fn async_main() -> anyhow::Result<()> {
             use lumi_tester::inspector::{api, screen_capture};
 
             let (elements, width, height) = if let Some(path) = file {
-                let raw = std::fs::read_to_string(&path)
-                    .with_context(|| format!("Failed to read hierarchy dump: {}", path.display()))?;
+                let raw = std::fs::read_to_string(&path).with_context(|| {
+                    format!("Failed to read hierarchy dump: {}", path.display())
+                })?;
                 let elements = screen_capture::parse_hierarchy_for_platform(
                     &platform,
                     &raw,
@@ -1429,9 +1500,13 @@ async fn async_main() -> anyhow::Result<()> {
                     .await
                     .context("Failed to connect to device - pass --file to use a saved hierarchy dump instead")?;
                 let (dim_w, dim_h) = capture.dimensions();
-                let raw = screen_capture::get_hierarchy_for_platform(&platform, device.as_deref(), app_id.as_deref())
-                    .await
-                    .context("Failed to dump UI hierarchy from device")?;
+                let raw = screen_capture::get_hierarchy_for_platform(
+                    &platform,
+                    device.as_deref(),
+                    app_id.as_deref(),
+                )
+                .await
+                .context("Failed to dump UI hierarchy from device")?;
                 let elements = screen_capture::parse_hierarchy_for_platform(
                     &platform,
                     &raw,
@@ -1516,12 +1591,24 @@ async fn async_main() -> anyhow::Result<()> {
                     println!();
                 }
             }
-            JigCommands::Ping { port, node, baudrate, json } => {
+            JigCommands::Ping {
+                port,
+                node,
+                baudrate,
+                json,
+            } => {
                 let (target_port, target_node, target_format) = if let Some(p) = port {
                     if p.ends_with(".yaml") || p.ends_with(".yml") || p.ends_with(".json") || std::path::Path::new(&p).exists() {
                         if let Ok(content) = std::fs::read_to_string(&p) {
-                            if let Ok(params) = serde_yaml::from_str::<lumi_tester::parser::types::HardwareConnectParams>(&content) {
-                                (resolve_env_string(&params.port), node.or(params.node_id), params.wire_format)
+                            if let Ok(params) = serde_yaml::from_str::<
+                                lumi_tester::parser::types::HardwareConnectParams,
+                            >(&content)
+                            {
+                                (
+                                    resolve_env_string(&params.port),
+                                    node.or(params.node_id),
+                                    params.wire_format,
+                                )
                             } else {
                                 (resolve_env_string(&p), node, None)
                             }
@@ -1545,7 +1632,12 @@ async fn async_main() -> anyhow::Result<()> {
                     println!("\n{} Testing connection to Jig on {}{} ({} baud)...", "🔌".cyan(), target_port, node_info, baudrate);
                 }
 
-                match lumi_tester::hardware::ping_details(&target_port, Some(baudrate), target_node, target_format) {
+                match lumi_tester::hardware::ping_details(
+                    &target_port,
+                    Some(baudrate),
+                    target_node,
+                    target_format,
+                ) {
                     Ok(res) => {
                         if json {
                             println!("{}", serde_json::to_string_pretty(&res)?);
@@ -1679,6 +1771,12 @@ struct ListedFlow {
     tags: Vec<String>,
     command_count: usize,
     commands: Vec<ListedCommand>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    document_kind: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    invocations: Option<Vec<serde_json::Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    runs: Option<Vec<serde_json::Value>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -1705,17 +1803,41 @@ struct DoctorCheck {
 }
 
 fn validate_test_files(path: &std::path::Path) -> ValidationReport {
+    validate_test_files_selected(path, None, None)
+}
+
+fn validate_test_files_selected(
+    path: &std::path::Path,
+    selected: Option<&str>,
+    data: Option<&std::path::Path>,
+) -> ValidationReport {
     let mut files = Vec::new();
     let mut errors = Vec::new();
+    let records = match data
+        .map(lumi_tester::components::data::read_records)
+        .transpose()
+    {
+        Ok(records) => records,
+        Err(error) => {
+            return ValidationReport {
+                valid: false,
+                files,
+                errors: vec![ValidationError {
+                    path: path.display().to_string(),
+                    error: format!("{error:#}"),
+                }],
+            }
+        }
+    };
 
     match collect_test_files(path) {
         Ok(paths) => {
             for file in paths {
-                match parse_listed_flow(&file) {
+                match parse_listed_flow_selected(&file, selected, records.as_deref()) {
                     Ok(flow) => files.push(flow),
                     Err(error) => errors.push(ValidationError {
                         path: file.display().to_string(),
-                        error: error.to_string(),
+                        error: format!("{error:#}"),
                     }),
                 }
             }
@@ -1733,10 +1855,17 @@ fn validate_test_files(path: &std::path::Path) -> ValidationReport {
     }
 }
 
-fn list_test_files(path: &std::path::Path) -> anyhow::Result<ListReport> {
+fn list_test_files_selected(
+    path: &std::path::Path,
+    selected: Option<&str>,
+    data: Option<&std::path::Path>,
+) -> anyhow::Result<ListReport> {
+    let records = data
+        .map(lumi_tester::components::data::read_records)
+        .transpose()?;
     let files = collect_test_files(path)?
         .into_iter()
-        .map(|file| parse_listed_flow(&file))
+        .map(|file| parse_listed_flow_selected(&file, selected, records.as_deref()))
         .collect::<anyhow::Result<Vec<_>>>()?;
 
     Ok(ListReport { files })
@@ -1775,7 +1904,84 @@ fn collect_test_files(path: &std::path::Path) -> anyhow::Result<Vec<PathBuf>> {
     Ok(files)
 }
 
-fn parse_listed_flow(path: &std::path::Path) -> anyhow::Result<ListedFlow> {
+fn parse_listed_flow_selected(
+    path: &std::path::Path,
+    selected: Option<&str>,
+    records: Option<&[serde_json::Value]>,
+) -> anyhow::Result<ListedFlow> {
+    if lumi_tester::components::model::is_component(path)? {
+        let names = lumi_tester::components::model::run_names(path)?;
+        let selections: Vec<Option<&str>> = match selected {
+            Some(name) => vec![Some(name)],
+            None if names.is_empty() => vec![None],
+            None => names.iter().map(|n| Some(n.as_str())).collect(),
+        };
+        let rows: Vec<Option<&serde_json::Value>> = records
+            .map(|rows| rows.iter().map(Some).collect())
+            .unwrap_or_else(|| vec![None]);
+        let mut invocations = Vec::new();
+        let mut runs = Vec::new();
+        for (record_index, record) in rows.into_iter().enumerate() {
+            for selection in &selections {
+                let plan = lumi_tester::components::inspect_selected(path, *selection, record)?;
+                let entries: Vec<_> =
+                    [
+                        ("setup", &plan.setup),
+                        ("steps", &plan.steps),
+                        (
+                            if plan.run.is_some() {
+                                "cleanup"
+                            } else {
+                                "teardown"
+                            },
+                            &plan.teardown,
+                        ),
+                    ]
+                    .into_iter()
+                    .flat_map(|(phase, entries)| {
+                        entries.iter().map(move |entry| serde_json::json!({
+                        "phase": phase, "stepNumber": entry.number, "reference": entry.reference
+                    }))
+                    })
+                    .collect();
+                if let Some(name) = &plan.run {
+                    runs.push(serde_json::json!({"name":name,"record":if records.is_some(){Some(record_index+1)}else{None},"invocations":entries}));
+                }
+                invocations.extend(entries.into_iter().map(|mut entry| {
+                    if let Some(name) = &plan.run {
+                        entry["run"] = serde_json::json!(name);
+                    }
+                    if records.is_some() {
+                        entry["record"] = serde_json::json!(record_index + 1);
+                    }
+                    entry
+                }));
+            }
+        }
+        return Ok(ListedFlow {
+            path: path.display().to_string(),
+            app_id: None,
+            url: None,
+            platform: None,
+            tags: vec![],
+            command_count: 0,
+            commands: vec![],
+            document_kind: Some(
+                if names.is_empty() {
+                    "component-prototype"
+                } else {
+                    "testcase"
+                }
+                .into(),
+            ),
+            invocations: Some(invocations),
+            runs: if names.is_empty() { None } else { Some(runs) },
+        });
+    }
+    anyhow::ensure!(
+        selected.is_none() && records.is_none(),
+        "--run/--data inspection requires a component testcase file"
+    );
     let flow = lumi_tester::parser::yaml::parse_test_file(path)?;
     let commands = flow
         .commands
@@ -1795,6 +2001,9 @@ fn parse_listed_flow(path: &std::path::Path) -> anyhow::Result<ListedFlow> {
         tags: flow.tags,
         command_count: commands.len(),
         commands,
+        document_kind: None,
+        invocations: None,
+        runs: None,
     })
 }
 
@@ -1831,6 +2040,23 @@ fn print_list_result(report: &ListReport, json: bool) -> anyhow::Result<()> {
     }
 
     for file in &report.files {
+        if let Some(invocations) = &file.invocations {
+            println!(
+                "• {} ({})",
+                file.path,
+                file.document_kind.as_deref().unwrap_or("component")
+            );
+            for entry in invocations {
+                println!(
+                    "  {} {} [{}] {}",
+                    entry.get("run").unwrap_or(&serde_json::Value::Null),
+                    entry["phase"],
+                    entry["stepNumber"],
+                    entry["reference"]
+                );
+            }
+            continue;
+        }
         println!(
             "{} {} ({} command(s))",
             "•".blue(),

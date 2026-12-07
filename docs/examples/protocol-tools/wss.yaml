@@ -1,0 +1,26 @@
+platform: protocol
+---
+- connect:
+    adapter: websocket
+    session: stream
+    url: "${SOCKET_URL}"
+- observe:
+    operation: start
+    name: incoming
+    session: stream
+- send:
+    session: stream
+    text: "${OUTBOUND_TEXT}"
+- observe:
+    operation: read
+    name: incoming
+    withinMs: 5000
+    saveAs: captured
+- assertValue:
+    actual: "${captured.count}"
+    min: 1
+- observe:
+    operation: stop
+    name: incoming
+- disconnect:
+    session: stream

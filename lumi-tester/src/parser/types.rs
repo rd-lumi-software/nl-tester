@@ -527,6 +527,7 @@ pub enum Platform {
     #[serde(alias = "macOS")]
     Macos,
     Windows,
+    Protocol,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -866,6 +867,8 @@ pub enum TestCommand {
     // Advanced Features
     Generate(GenerateParams),
     HttpRequest(HttpRequestParams),
+    /// Generic, file-configured transport and measurement tools.
+    ProtocolTool { name: String, params: serde_json::Value },
     RunScript(RunScriptParamsInput),
     Conditional(ConditionalParams),
 
@@ -3256,6 +3259,7 @@ impl TestCommand {
             TestCommand::Generate(p) => {
                 format!("generate({}: {})", p.name, p.data_type)
             }
+            TestCommand::ProtocolTool { name, .. } => name.clone(),
             TestCommand::HttpRequest(p) => {
                 format!("httpRequest({} {})", p.method, p.url)
             }

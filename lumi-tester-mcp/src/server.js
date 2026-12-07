@@ -4,6 +4,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import path from "node:path";
+import { AUTHORING_TOPICS, readAuthoringGuide } from "./authoring.js";
 
 import {
   buildLumiCommand,
@@ -50,6 +51,17 @@ function trim(text, max) {
 }
 
 server.registerTool(
+  "get_authoring_guide",
+  {
+    title: "Lumi Flow Authoring Guide",
+    description: "Read before creating Lumi YAML: choose testcase versus child flow, learn data/components/runs, tool commands, and complete examples. Read-only; requires no device or CLI and does not create files or execute tests. Use schema for the connected runtime's command inventory.",
+    inputSchema: { topic: z.enum(AUTHORING_TOPICS).default("overview").describe("Focused authoring section; start with overview.") },
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+  },
+  async ({ topic }) => textResult(await readAuthoringGuide(topic)),
+);
+
+server.registerTool(
   "validate_yaml",
   {
     title: "Validate Lumi YAML",
@@ -57,13 +69,15 @@ server.registerTool(
     inputSchema: {
       ...workspaceSchema,
       path: z.string().describe("YAML file or directory to validate."),
+      run: z.string().optional().describe("Named testcase run; omit to inspect all runs."),
+      data: z.string().optional().describe("JSON/CSV testcase records to validate before execution."),
     },
   },
-  async ({ workspace, path: flowPath }) => {
+  async ({ workspace, path: flowPath, run, data }) => {
     const result = await runLumiJson({
       workspace,
       command: "validate",
-      args: [flowPath, "--json"],
+      args: [flowPath, "--json", ...(run ? ["--run", run] : []), ...(data ? ["--data", data] : [])],
     });
     return jsonText(compactProcessResult(result));
   },
@@ -77,13 +91,15 @@ server.registerTool(
     inputSchema: {
       ...workspaceSchema,
       path: z.string().describe("YAML file or directory to list."),
+      run: z.string().optional().describe("Named testcase run; omit to list all runs."),
+      data: z.string().optional().describe("JSON/CSV testcase records to inspect."),
     },
   },
-  async ({ workspace, path: flowPath }) => {
+  async ({ workspace, path: flowPath, run, data }) => {
     const result = await runLumiJson({
       workspace,
       command: "list",
-      args: [flowPath, "--json"],
+      args: [flowPath, "--json", ...(run ? ["--run", run] : []), ...(data ? ["--data", data] : [])],
     });
     return jsonText(compactProcessResult(result));
   },
@@ -135,12 +151,13 @@ server.registerTool(
   {
     title: "Run Lumi Test",
     description:
-      "Run a Lumi YAML file with report/snapshot/events enabled by default and return process output.",
+      "Run a Lumi YAML file with report/events enabled by default and return process output. UI platforms also capture snapshots; protocol runs need no device.",
     inputSchema: {
       ...workspaceSchema,
       path: z.string().describe("YAML test file or directory."),
+      run: z.string().optional().describe("Select a component testcase run. UI settings come from child flows; run.json is always emitted, while legacy report/snapshot defaults are not applied."),
       platform: z
-        .enum(["android", "android_auto", "ios", "web", "macos", "windows"])
+        .enum(["android", "android_auto", "ios", "web", "macos", "windows", "protocol"])
         .default("android"),
       output: z.string().default("./output"),
       data: z
@@ -160,17 +177,23 @@ server.registerTool(
     },
   },
   async (args) => {
-    const cliArgs = [
-      args.path,
-      "--platform",
-      args.platform,
-      "--output",
-      args.output,
-    ];
+    let componentRun = args.run !== undefined;
+    if (!componentRun) {
+      let inspection = await runLumiJson({workspace: args.workspace, command: "list", args: [args.path, "--json"], timeoutMs: args.timeoutMs});
+      // A testcase may obtain required inputs exclusively from its data file.
+      if (inspection.code !== 0 && args.data) {
+        inspection = await runLumiJson({workspace: args.workspace, command: "list", args: [args.path, "--data", args.data, "--json"], timeoutMs: args.timeoutMs});
+      }
+      if (inspection.code !== 0) return jsonText(compactProcessResult(inspection));
+      componentRun = inspection.json?.files?.length === 1 && ["testcase", "component-prototype"].includes(inspection.json.files[0].documentKind);
+    }
+    const cliArgs = [args.path, "--output", args.output];
+    if (args.run !== undefined) cliArgs.push("--run", args.run);
+    if (!componentRun) cliArgs.push("--platform", args.platform);
     if (args.data) cliArgs.push("--data", args.data);
     if (args.device) cliArgs.push("--device", args.device);
-    if (args.report) cliArgs.push("--report");
-    if (args.snapshot) cliArgs.push("--snapshot");
+    if (args.report && !componentRun) cliArgs.push("--report");
+    if (args.snapshot && args.platform !== "protocol" && !componentRun) cliArgs.push("--snapshot");
     if (args.eventsJsonl) cliArgs.push("--events-jsonl");
     if (args.continueOnFailure) cliArgs.push("--continue-on-failure");
     if (args.record) cliArgs.push("--record");

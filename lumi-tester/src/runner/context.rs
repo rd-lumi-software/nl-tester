@@ -31,6 +31,9 @@ pub struct TestContext {
 
     /// Default timeout for implicit waits
     pub default_timeout_ms: u64,
+
+    /// Component commands have already resolved their parameters as typed values.
+    pub literal_values: bool,
 }
 
 impl TestContext {
@@ -63,6 +66,7 @@ impl TestContext {
             continue_on_failure,
             device_id,
             default_timeout_ms: 10000, // Default 10s
+            literal_values: false,
         }
     }
 
@@ -113,6 +117,125 @@ impl TestContext {
             .or_else(|| std::env::var(name).ok())
     }
 
+    /// Resolve tool parameters while retaining JSON types and literal peer data.
+    pub fn resolve_protocol_params(&self, value: &serde_json::Value) -> serde_json::Value {
+        self.resolve_protocol_value(value, false, false, false)
+    }
+
+    fn resolve_protocol_value(
+        &self,
+        value: &serde_json::Value,
+        string_value: bool,
+        string_tree: bool,
+        data: bool,
+    ) -> serde_json::Value {
+        use serde_json::Value;
+        let preserve_string = |value: Value| {
+            if string_value && !value.is_string() {
+                Value::String(value.to_string())
+            } else {
+                value
+            }
+        };
+        match value {
+            Value::String(text) if !self.literal_values => {
+                if let Some(key) = text.strip_prefix("${").and_then(|s| s.strip_suffix('}')) {
+                    if !key.contains("${") {
+                        if let Some(raw) = self.get_var(key) {
+                            if string_value {
+                                return Value::String(raw);
+                            }
+                            return preserve_string(
+                                serde_json::from_str(&raw).unwrap_or(Value::String(raw)),
+                            );
+                        }
+                        if let Some((root, path)) = key.split_once('.') {
+                            if let Some(raw) = self.get_var(root) {
+                                if let Ok(json) = serde_json::from_str::<Value>(&raw) {
+                                    let pointer = format!(
+                                        "/{}",
+                                        path.split('.')
+                                            .map(|part| part.replace('~', "~0").replace('/', "~1"))
+                                            .collect::<Vec<_>>()
+                                            .join("/")
+                                    );
+                                    if let Some(found) = json.pointer(&pointer) {
+                                        return preserve_string(found.clone());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Value::String(self.substitute_vars(text))
+            }
+            Value::Array(items) => Value::Array(
+                items
+                    .iter()
+                    .map(|v| self.resolve_protocol_value(v, string_value, string_tree, data))
+                    .collect(),
+            ),
+            Value::Object(items) => Value::Object(
+                items
+                    .iter()
+                    .map(|(k, v)| {
+                        if !data && !string_tree && k == "subscriptions" {
+                            let subscriptions = match v {
+                                Value::Array(items) => Value::Array(
+                                    items
+                                        .iter()
+                                        .map(|item| {
+                                            self.resolve_protocol_value(item, true, false, false)
+                                        })
+                                        .collect(),
+                                ),
+                                _ => self.resolve_protocol_value(v, false, false, false),
+                            };
+                            return (k.clone(), subscriptions);
+                        }
+                        let child_data = data
+                            || (!string_tree
+                                && matches!(
+                                    k.as_str(),
+                                    "actual" | "equals" | "contains" | "json" | "body" | "match"
+                                ));
+                        let child_string_tree =
+                            !child_data && (string_tree || matches!(k.as_str(), "headers" | "tls"));
+                        let child_string = !child_data
+                            && (string_tree
+                                || matches!(
+                                    k.as_str(),
+                                    "adapter"
+                                        | "url"
+                                        | "method"
+                                        | "session"
+                                        | "name"
+                                        | "operation"
+                                        | "saveAs"
+                                        | "text"
+                                        | "base64"
+                                        | "topic"
+                                        | "clientId"
+                                        | "username"
+                                        | "password"
+                                        | "regex"
+                                ));
+                        (
+                            k.clone(),
+                            self.resolve_protocol_value(
+                                v,
+                                child_string,
+                                child_string_tree,
+                                child_data,
+                            ),
+                        )
+                    })
+                    .collect(),
+            ),
+            _ => value.clone(),
+        }
+    }
+
     /// Set a variable
     pub fn set_var(&mut self, name: &str, value: &str) {
         // Substitute any ${varname} in the value
@@ -122,6 +245,9 @@ impl TestContext {
 
     /// Substitute ${varname}, ${varname:-default}, or ${varname.json.path} patterns in a string
     pub fn substitute_vars(&self, text: &str) -> String {
+        if self.literal_values {
+            return text.to_owned();
+        }
         // Regex to match ${key} or ${key:-default} where key can contain dots
         let re = Regex::new(r"\$\{([a-zA-Z0-9_.]+)(?::-([^}]*))?\}").unwrap();
         let result = re
@@ -195,6 +321,26 @@ impl TestContext {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resolved_component_values_remain_literal() {
+        let mut ctx = TestContext::new(Path::new("."), Some(&std::env::temp_dir()), false, None);
+        ctx.env.insert("HOME".into(), "must-not-expand".into());
+        ctx.literal_values = true;
+        for text in ["${HOME}", "literal ${HOME} text", "${missing:-fallback}", "${timestamp}"] {
+            assert_eq!(ctx.substitute_vars(text), text);
+        }
+        ctx.set_var("value", "${HOME}");
+        assert_eq!(ctx.vars["value"], "${HOME}");
+    }
+
+    #[test]
+    fn legacy_context_keeps_variable_expansion_enabled() {
+        let mut ctx = TestContext::new(Path::new("."), Some(&std::env::temp_dir()), false, None);
+        ctx.env.insert("HOME".into(), "legacy-home".into());
+        assert!(!ctx.literal_values);
+        assert_eq!(ctx.substitute_vars("${HOME}"), "legacy-home");
+    }
 
     #[test]
     fn test_substitute_vars_basic_and_default() {

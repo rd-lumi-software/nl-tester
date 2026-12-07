@@ -8,6 +8,7 @@ use uuid::Uuid;
 
 const SKILL_FILES: &[&str] = &[
     "SKILL.md",
+    "references/authoring-guide.md",
     "references/android-auto.md",
     "references/cli.csv",
     "references/command-catalog.md",

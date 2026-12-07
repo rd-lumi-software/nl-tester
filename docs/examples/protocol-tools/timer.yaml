@@ -1,0 +1,15 @@
+platform: protocol
+tags:
+  - protocol
+---
+- timer:
+    operation: start
+    name: elapsed
+- delay: 10
+- timer:
+    operation: stop
+    name: elapsed
+    saveAs: measured
+- assertValue:
+    actual: "${measured.elapsedMs}"
+    min: 10

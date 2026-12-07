@@ -40,6 +40,9 @@ pub async fn run_tests(
         .to_ascii_lowercase();
 
     // 1. Resolve devices
+    if platform == "protocol" && (devices.as_ref().is_some_and(|d| !d.is_empty()) || parallel || record || snapshot) {
+        anyhow::bail!("platform protocol does not support --device, --parallel, --record or --snapshot");
+    }
     let device_serials = match devices {
         Some(d) => d,
         None => {
@@ -285,6 +288,7 @@ async fn run_on_device(
         "ios" => Box::new(crate::driver::ios::IosDriver::new(device).await?),
         "macos" => Box::new(crate::driver::macos::MacosDriver::new()),
         "windows" => Box::new(crate::driver::windows::WindowsDriver::new()),
+        "protocol" => Box::new(crate::driver::protocol::ProtocolDriver),
         _ => anyhow::bail!("Unknown platform: {}", platform_clean),
     };
 
@@ -339,7 +343,7 @@ async fn run_on_device(
                 records.len(),
                 data_row
                     .iter()
-                    .map(|(k, v)| format!("{}={}", k, v))
+                    .map(|(k, v)| if platform == "protocol" { k.clone() } else { format!("{}={}", k, v) })
                     .collect::<Vec<_>>()
                     .join(", ")
             );

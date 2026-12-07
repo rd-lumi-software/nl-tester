@@ -2,6 +2,8 @@
 
 MCP server for AI agents that write, run, and debug Lumi Tester YAML flows.
 
+Hướng dẫn ngắn bằng tiếng Việt: [kết nối SSH/MCP và quy trình người dùng/agent](../docs/lumi-tester-mcp-quickstart.vi.md).
+
 ## Runtime Strategy
 
 The server resolves the `lumi-tester` executable in this order:
@@ -43,6 +45,37 @@ separate `lumi-tester` install.
 
 ## Tools
 
+Start authoring with `get_authoring_guide`:
+
+```json
+{"topic":"overview"}
+```
+
+Topics are `overview`, `testcase`, `flow`, `commands`, and `examples`. They explain
+MCP tools versus YAML commands, `data/components/runs`, reusable child inputs and
+outputs, supported client tools, and a complete local three-file example. The
+tool is read-only and works without a CLI, device or repo checkout. The AI host
+creates files; this MCP tool does not generate or save YAML. Call `schema` for
+the connected runtime's inventory, then validate/list before requested execution.
+
+The canonical guide is
+`lumi-tester/ai/codex-skill/lumi-tester-agent/references/authoring-guide.md`.
+After editing it, run `python lumi-tester/scripts/sync-authoring-guide.py` from
+the repo root; `--check` and the AI reference check detect stale packaged copies.
+The npm package ships `resources/authoring-guide.md`, so installed MCP servers
+do not depend on source-tree documentation paths.
+
+Component testcase tools accept an optional `run` name and `data` JSON/CSV path.
+`validate_yaml`/`list_tests` inspect every run when no name is supplied.
+`run_test` selects the only run automatically, or requires `run` for a file with
+multiple choices. Component runs use UI settings from child flows, always write
+`run.json`, and do not apply legacy platform/report/snapshot defaults. Dataset
+reports live in `record-N/`; their root `run.json` summarizes all records.
+
+For the optional CLI-backed MCP integration test, set `LUMI_TESTER_TEST_BIN` to
+the built CLI's absolute path before running `node --test`.
+
+- `get_authoring_guide`
 - `validate_yaml`
 - `list_tests`
 - `doctor`
@@ -55,9 +88,10 @@ separate `lumi-tester` install.
 - `inspector_get`
 - `suggest_selectors`
 
-Agent workflow:
+Agent workflow (use UI-specific steps only when the selected flows contain UI operations):
 
-1. Run `doctor` for the target platform. Supported platforms are `android`,
+1. Read `get_authoring_guide` and `schema` before authoring. For UI execution,
+   run `doctor` for the target UI platform. Supported doctor platforms are `android`,
    `android_auto`, `ios`, `web`, `macos`, `windows`, and `all`.
 2. For a one-off action (a tap, a screenshot, a pinch/zoom check, poking at a
    screen to see what's there) use `run_command` directly - it runs one or more
@@ -67,7 +101,10 @@ Agent workflow:
 3. Run `validate_yaml` and stop on invalid YAML.
 4. Run `list_tests` before using a command index.
 5. Use `schema` when command/header shape is unclear.
-6. Use `run_test`; it enables report, snapshot, and `events.jsonl` by default.
+6. Use `run_test` when execution is requested. Canonical UI flows enable
+   report, snapshot, and `events.jsonl` by default; canonical protocol flows omit snapshots.
+   Component testcases always emit `run.json`, use child flow targets, and enable
+   events by default without adding global UI/report/snapshot options.
 7. On failure, read `run.json` with `read_report`, then inspect `events.jsonl`
    with `read_events`.
 8. Use `read_artifact` for failure XML/log text. Use `suggest_selectors` for
@@ -78,7 +115,8 @@ Agent workflow:
 use `run_test` for them instead). All commands passed in one `run_command` call
 share a single device session/connection, not one per command.
 
-`run_test` supports `android`, `android_auto`, `ios`, `web`, `macos`, and
-`windows`. Native desktop tests must run on the local desktop host; macOS needs
+`run_test` supports `android`, `android_auto`, `ios`, `web`, `macos`, `windows`,
+and `protocol`. Protocol-only tests need no phone or UI doctor.
+Native desktop tests must run on the local desktop host being automated; macOS needs
 Accessibility/Screen Recording permissions and Windows needs an interactive
 desktop session.

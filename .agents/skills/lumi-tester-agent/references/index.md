@@ -17,6 +17,10 @@ needed.
 
 ## Workflow References
 
+- `authoring-guide.md`: choose canonical flow versus component testcase; author
+  `data/components/runs`, child input/output, protocol tools and runnable examples;
+  also served by MCP `get_authoring_guide` in focused topics.
+
 - `command-catalog.md`: examples and intent for common YAML commands.
 - `testcase-design.md`: coverage design, generated suite layout, grouping, and
   stop conditions.

@@ -3,6 +3,12 @@
 Use this reference when asked to create enough test cases for an app or web
 feature, convert testcase documents into YAML, or organize generated tests.
 
+For protocol-only work or reusable multi-component testcases, first read
+`authoring-guide.md` (or MCP `get_authoring_guide`). Its `data/components/runs`
+contract and per-run cleanup apply to testcase roots; the folder setup/teardown,
+UI exploration and canonical command-index instructions below apply to existing
+UI suites. Do not convert a component testcase into a folder of UI-only cases.
+
 ## Contents
 
 - Coverage loop

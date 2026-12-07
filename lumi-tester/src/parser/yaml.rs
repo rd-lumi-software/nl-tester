@@ -20,6 +20,16 @@ pub fn parse_test_file(path: &Path) -> Result<TestFlow> {
 
 /// Parse YAML content into a TestFlow
 pub fn parse_yaml_content(content: &str, _source_path: &Path) -> Result<TestFlow> {
+    // Component documents have their own loader; never silently accept them as
+    // a legacy map whose numbered steps are discarded.
+    if let Some(document) = serde_yaml::Deserializer::from_str(content).next() {
+        use serde::Deserialize;
+        if let Ok(serde_yaml::Value::Mapping(map)) = serde_yaml::Value::deserialize(document) {
+            if map.contains_key(serde_yaml::Value::String("components".into())) {
+                anyhow::bail!("component document requires the component runner");
+            }
+        }
+    }
     // 1. Check for custom "---" separator format
     if content.contains("---") {
         let parts: Vec<&str> = content.split("---").collect();
@@ -582,6 +592,11 @@ fn parse_command_with_params(
     params: &serde_yaml::Value,
 ) -> Result<Option<TestCommand>> {
     let cmd = match name {
+        "request" | "connect" | "disconnect" | "send" | "observe" | "delay" | "timer" | "assertValue" => {
+            let params = serde_json::to_value(params)?;
+            crate::protocols::validate(name, &params)?;
+            TestCommand::ProtocolTool { name: name.to_owned(), params }
+        }
         "launchApp" | "open" => {
             if params.is_string() {
                 let s = params.as_str().unwrap().to_string();

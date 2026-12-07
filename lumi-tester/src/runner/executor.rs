@@ -17,6 +17,8 @@ use std::fs::File;
 use std::hash::{Hash, Hasher};
 
 pub struct TestExecutor {
+    protocol_tools: crate::protocols::Tools,
+    protocol_base_dir: Option<std::path::PathBuf>,
     driver: Box<dyn PlatformDriver>,
     pub context: TestContext,
     session: TestSessionState,
@@ -189,6 +191,8 @@ impl TestExecutor {
         emitter.emit(TestEvent::SessionStarted { session_id });
 
         Self {
+            protocol_tools: crate::protocols::Tools::new(),
+            protocol_base_dir: None,
             driver,
             context,
             session,
@@ -1517,8 +1521,53 @@ impl TestExecutor {
         Ok(key)
     }
 
+    /// Apply one component invocation's metadata without inheriting another
+    /// invocation's variables, paths, application target, or timeout.
+    pub async fn configure_component_flow(
+        &mut self,
+        flow: &crate::parser::types::TestFlow,
+        base: &Path,
+    ) -> Result<()> {
+        self.context.literal_values = true;
+        self.context.base_dir = base.to_path_buf();
+        self.context.app_id = None;
+        self.context.url = None;
+        self.context.env.clear();
+        self.context.vars.clear();
+        self.context.default_timeout_ms = 10000;
+        self.context.update_from_flow(flow);
+        self.driver.set_current_app_id(self.context.app_id.as_deref().unwrap_or("")).await;
+        self.driver.set_active_app(self.context.app_id.as_deref());
+        self.driver.set_desktop_state(flow.desktop_state.clone(), base)?;
+        if let Some((width, height)) = flow.window_size.as_ref().and_then(|size| size.to_dimensions()) {
+            self.driver.set_window_size(width, height).await?;
+        }
+        Ok(())
+    }
+
     pub async fn execute_command(&mut self, command: &TestCommand) -> Result<()> {
+        if self.driver.platform_name() == "protocol" && !matches!(command,
+            TestCommand::ProtocolTool { .. } | TestCommand::Wait(_)
+            | TestCommand::Repeat(_) | TestCommand::Retry(_) | TestCommand::RunFlow(_)
+            | TestCommand::When(_) | TestCommand::ForEach(_) | TestCommand::Match(_)
+            | TestCommand::SetVar(_) | TestCommand::AssertVar(_) | TestCommand::AssertTrue(_)
+            | TestCommand::EvalScript(_) | TestCommand::RunScript(_) | TestCommand::Conditional(_)
+            | TestCommand::HttpRequest(_) | TestCommand::DbQuery(_) | TestCommand::Generate(_)
+            | TestCommand::ExportReport(_)
+        ) {
+            anyhow::bail!("command is unavailable on headless platform protocol; select a UI/device platform for device commands");
+        }
         match command {
+            TestCommand::ProtocolTool { name, params } => {
+                let params = self.context.resolve_protocol_params(params);
+                let base = self.protocol_base_dir.as_deref().unwrap_or(&self.context.base_dir);
+                let value = self.protocol_tools.execute("canonical", name, &params, base).await?;
+                if let (Some(value), Some(save_as)) = (value, params.get("saveAs").and_then(|v| v.as_str())) {
+                    // Transport output is data: never re-expand placeholders received from peers.
+                    self.context.vars.insert(save_as.to_owned(), serde_json::to_string(&value)?);
+                }
+                Ok(())
+            }
             TestCommand::LaunchApp(params_input) => {
                 let params_struct = params_input.as_ref().map(|p| p.clone().into_inner());
                 // For web platform, prefer URL from params, context.url, or app_id
@@ -2462,7 +2511,14 @@ impl TestExecutor {
                     });
                     let flow_path = params.path.clone().unwrap_or_default();
 
+                    let previous_protocol_base = self.protocol_base_dir.clone();
+                    if let Some(path) = &params.path {
+                        let path = self.context.substitute_vars(path);
+                        let resolved = self.context.resolve_path(&path);
+                        self.protocol_base_dir = resolved.parent().map(Path::to_path_buf);
+                    }
                     let res = Box::pin(self.run_commands_set(&cmds, &flow_name, &flow_path)).await;
+                    self.protocol_base_dir = previous_protocol_base;
                     self.depth -= 1;
 
                     if let Err(e) = res {
@@ -5947,6 +6003,31 @@ impl TestExecutor {
 
     /// Finish the test session and generate reports
     pub async fn finish(&mut self) -> Result<()> {
+        let cleanup_errors = self.protocol_tools.close_all().await;
+        for error in &cleanup_errors {
+            self.emitter.emit(TestEvent::Log { message: format!("Protocol cleanup: {}", error), depth: self.depth });
+        }
+        if !cleanup_errors.is_empty() {
+            let message = cleanup_errors.join("; ");
+            let mut command = CommandState::new(0, "protocolCleanup", "protocolCleanup");
+            command.start();
+            command.fail(message.clone());
+            let mut flow = FlowState::new("Protocol cleanup", "", vec![command]);
+            flow.start();
+            flow.error = Some(message.clone());
+            flow.finish();
+            self.emitter.emit(TestEvent::CommandFailed {
+                flow_name: flow.flow_name.clone(), index: 0, error: message,
+                duration_ms: 0, depth: self.depth,
+            });
+            self.emitter.emit(TestEvent::FlowFinished {
+                flow_name: flow.flow_name.clone(), status: flow.status.clone(),
+                duration_ms: flow.total_duration_ms, depth: self.depth,
+            });
+            self.session.add_flow(flow);
+        }
+        let cleanup_result = if cleanup_errors.is_empty() { Ok(()) }
+            else { Err(anyhow::anyhow!("Protocol cleanup failed: {}", cleanup_errors.join("; "))) };
         self.stop_observe_views();
         self.session.finish();
 
@@ -5965,7 +6046,7 @@ impl TestExecutor {
             // Wait for ConsoleEventListener to process remaining events before exiting
             // This is needed because the listener runs in tokio::spawn and needs time to print output
             tokio::time::sleep(tokio::time::Duration::from_millis(300)).await;
-            return Ok(());
+            return cleanup_result;
         }
 
         // Small delay to ensure SessionFinished event is processed before printing reports
@@ -6067,7 +6148,7 @@ impl TestExecutor {
         // Generate and save JUnit report
         crate::report::junit::write_report(&test_results, &self.context.output_dir)?;
 
-        Ok(())
+        cleanup_result
     }
 
     async fn evaluate_condition_value(&self, value: &serde_json::Value) -> bool {

@@ -58,7 +58,7 @@ fake = { version = "2.9", features = ["derive"] }
 rand = "0.8"
 
 # HTTP Client
-reqwest = { version = "0.11", features = ["json", "blocking"] }
+reqwest = { version = "0.11", features = ["json", "blocking", "rustls-tls"] }
 
 # Crypto (Lark Signature)
 hmac = "0.12"
@@ -77,7 +77,11 @@ sqlx = { version = "0.7", default-features = false, features = ["runtime-tokio-r
 axum = { version = "0.7", features = ["ws"] }
 tower = "0.4"
 tower-http = { version = "0.5", features = ["cors", "fs"] }
-tokio-tungstenite = "0.21"
+tokio-tungstenite = { version = "0.21", features = ["rustls-tls-webpki-roots"] }
+rumqttc = "0.24"
+rustls = "0.22"
+rustls-pemfile = "2"
+webpki-roots = "0.26"
 futures-util = "0.3"
 base64 = "0.21"
 libc = "0.2.180"
@@ -88,3 +92,7 @@ rten-imageproc = "0.24.0"
 
 # Serial Communication (Hardware Control)
 serialport = "4.3"
+
+[dev-dependencies]
+rcgen = "0.12"
+tokio-rustls = "0.25"

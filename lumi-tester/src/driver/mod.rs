@@ -5,6 +5,7 @@ pub mod image_matcher;
 pub mod ios;
 pub mod macos;
 pub mod ocr;
+pub mod protocol;
 pub mod traits;
 pub mod web;
 pub mod windows;

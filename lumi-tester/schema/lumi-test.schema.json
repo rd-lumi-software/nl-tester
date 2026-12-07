@@ -22,7 +22,8 @@
         "web",
         "macos",
         "macOS",
-        "windows"
+        "windows",
+        "protocol"
       ]
     },
     "tags": {
@@ -78,13 +79,27 @@
       "$ref": "#/$defs/jigConfig"
     },
     "data": {
-      "type": "string"
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "object"
+        }
+      ]
     },
     "steps": {
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/command"
-      }
+      "oneOf": [
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/command"
+          }
+        },
+        {
+          "type": "object"
+        }
+      ]
     },
     "commands": {
       "type": "array",
@@ -102,6 +117,12 @@
     {
       "required": [
         "commands"
+      ]
+    },
+    {
+      "required": [
+        "components",
+        "runs"
       ]
     }
   ],
@@ -313,6 +334,7 @@
         "assertPerformance",
         "assertScreenshot",
         "assertTrue",
+        "assertValue",
         "assertVar",
         "assertVisible",
         "await",
@@ -327,11 +349,14 @@
         "clearAppData",
         "click",
         "conditional",
+        "connect",
         "contextClick",
         "copyTextFrom",
         "createGif",
         "dbQuery",
         "deepLink",
+        "delay",
+        "disconnect",
         "display",
         "doubleTap",
         "doubleTapOn",
@@ -411,6 +436,7 @@
         "mockLocationControl",
         "navigate",
         "notSee",
+        "observe",
         "open",
         "openLink",
         "openNotifications",
@@ -425,6 +451,7 @@
         "pushFile",
         "python",
         "repeat",
+        "request",
         "resizeWindow",
         "retry",
         "rightClick",
@@ -438,6 +465,7 @@
         "scrollUntilVisible",
         "see",
         "selectDisplay",
+        "send",
         "sendLarkMessage",
         "sendlarkmessage",
         "setClipboard",
@@ -477,6 +505,7 @@
         "tap",
         "tapAt",
         "tapOn",
+        "timer",
         "toggleAirplaneMode",
         "type",
         "uninstallApp",
@@ -933,6 +962,148 @@
         }
       },
       "additionalProperties": true
+    },
+    "testcase": {
+      "type": "object",
+      "required": [
+        "components",
+        "runs"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "data": {
+          "type": "object"
+        },
+        "components": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "action": {
+                "type": "object",
+                "propertyNames": {
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                },
+                "additionalProperties": {
+                  "type": "object",
+                  "required": [
+                    "flow"
+                  ],
+                  "properties": {
+                    "flow": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "with": {
+                      "type": "object"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "expect": {
+                "type": "object",
+                "propertyNames": {
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                },
+                "additionalProperties": {
+                  "type": "object",
+                  "required": [
+                    "flow"
+                  ],
+                  "properties": {
+                    "flow": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "with": {
+                      "type": "object"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "runs": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "required": [
+              "steps"
+            ],
+            "properties": {
+              "steps": {
+                "type": "object",
+                "minProperties": 1,
+                "propertyNames": {
+                  "pattern": "^[1-9][0-9]*$"
+                },
+                "additionalProperties": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*\\.(action|expect)\\.[A-Za-z_][A-Za-z0-9_]*$"
+                }
+              },
+              "cleanup": {
+                "type": "object",
+                "minProperties": 1,
+                "propertyNames": {
+                  "pattern": "^[1-9][0-9]*$"
+                },
+                "additionalProperties": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*\\.(action|expect)\\.[A-Za-z_][A-Za-z0-9_]*$"
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
     }
-  }
+  },
+  "allOf": [
+    {
+      "if": {
+        "required": [
+          "components",
+          "runs"
+        ]
+      },
+      "then": {
+        "$ref": "#/$defs/testcase"
+      }
+    },
+    {
+      "if": {
+        "not": {
+          "required": [
+            "components"
+          ]
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "type": "string"
+          },
+          "steps": {
+            "type": "array"
+          }
+        }
+      }
+    }
+  ]
 }

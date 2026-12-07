@@ -1,0 +1,11 @@
+platform: protocol
+---
+- request:
+    adapter: http
+    url: "${API_URL}"
+    method: GET
+    timeoutMs: 5000
+    saveAs: response
+- assertValue:
+    actual: "${response.status}"
+    equals: 200

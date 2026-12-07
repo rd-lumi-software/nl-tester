@@ -1,0 +1,31 @@
+platform: protocol
+---
+- connect:
+    adapter: mqtt
+    session: broker
+    url: "${BROKER_URL}"
+    subscriptions: ["${INBOUND_TOPIC}"]
+    qos: 1
+- observe:
+    operation: start
+    name: incoming
+    session: broker
+- send:
+    session: broker
+    topic: "${OUTBOUND_TOPIC}"
+    text: "${OUTBOUND_TEXT}"
+    qos: 1
+    retain: false
+- observe:
+    operation: read
+    name: incoming
+    withinMs: 5000
+    saveAs: captured
+- assertValue:
+    actual: "${captured.count}"
+    min: 1
+- observe:
+    operation: stop
+    name: incoming
+- disconnect:
+    session: broker

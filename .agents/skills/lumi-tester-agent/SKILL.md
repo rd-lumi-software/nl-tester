@@ -1,6 +1,6 @@
 ---
 name: lumi-tester-agent
-description: Design testcase coverage, write, validate, run, and debug Lumi Tester YAML automation flows for Android, iOS, Android Auto, Web, macOS, and Windows. Use when AI (Codex, Antigravity) is asked to create test cases from requirements, generate grouped test folders, create or fix Lumi YAML tests, run Lumi Tester from a repo or installed binary, inspect validate/list/doctor/schema JSON output, debug failed commands using run.json/events.jsonl/test-results.json/screenshots/UI XML/logs, or rerun a failing command by command index.
+description: Use when creating, validating, running or debugging Lumi Tester YAML from requirements, including protocol-only flows, component testcases with named runs, and Android, iOS, Android Auto, Web, macOS or Windows UI automation.
 ---
 
 # Lumi Tester Agent
@@ -8,6 +8,36 @@ description: Design testcase coverage, write, validate, run, and debug Lumi Test
 Use this skill to operate Lumi Tester as an AI test author and debugger. It is
 for writing and running tests, not for extending the Lumi Tester framework
 itself. For framework development, use the `lumi-tester` development skill.
+
+## Choose the authoring contract first
+
+Read `references/authoring-guide.md` before creating a component testcase or
+protocol flow. Through MCP, call `get_authoring_guide` (start with `overview`,
+then `testcase`, `flow`, `commands` or `examples`). It is the same bundled guide;
+read whichever is available rather than requiring both. Call `schema` for the
+connected runtime's actual command inventory, then validate generated files.
+
+- A testcase root uses `data/components/flow+with/runs`, with optional cleanup
+  inside a run. Reusable child flows use canonical `header --- commands` YAML.
+- Pass parent data via `with`, read it as `input`, export explicit `output` and
+  pass it to later bindings through `outputs`. Do not recreate component-level
+  input inheritance or invent `scenarios`, `simulated` or automatic binding swaps.
+- Testcase selection is MCP `run`, CLI `--run`, helper `agent-run --run NAME`,
+  or `agent-check --run-name NAME`. The existing bare `agent-check --run` means
+  execute; `--execute` is its clearer alias. `--run-name` alone only validates/lists.
+- Protocol-only work needs no phone, UI doctor or screenshot. Component UI
+  targets belong in child flows; do not force global UI flags onto a testcase.
+  Run UI doctor/discover selectors only for UI platforms that will execute.
+- Obtain real endpoint/auth/topic/payload/expectations from supplied integration
+  contracts, source or existing flows. Never infer an HC API from feature docs.
+  Clients do not automatically provide fake servers or Device responders.
+- MCP tools discover/validate/execute; YAML commands perform operations. Use the
+  AI host's filesystem capabilities to create files. Author-only requests end
+  with files and validation evidence, without runtime execution.
+
+For existing UI suites, retain the platform/selector/runtime guidance below.
+The authoring guide describes the current component runner's supported control
+flow; do not assume every canonical UI execution option also works in a testcase.
 
 ## Platform Coverage
 
@@ -28,6 +58,8 @@ platform before selecting commands, selectors, devices, and debug artifacts:
   hierarchy, `text`/`id`/`description`/`role`/`type` best-effort selectors,
   screenshot/pixel commands, `point` fallback, Accessibility and Screen
   Recording permissions.
+- Protocol: `platform: protocol` in canonical flows, client HTTPS/WSS/MQTTS and
+  general tools; no phone or UI driver. Testcase roots select targets per child flow.
 - Windows: local executable path in `appId`, UI Automation hierarchy for the
   foreground window, `text`/`id`/`description`/`role`/`type` best-effort
   selectors, screenshot/pixel commands, `point` fallback, interactive desktop
@@ -38,7 +70,7 @@ platform before selecting commands, selectors, devices, and debug artifacts:
 Prefer MCP tools when a `lumi-tester-mcp` server is configured. Use the MCP
 tools in this order:
 
-1. `doctor`
+1. `get_authoring_guide` and `schema` before unfamiliar authoring; `doctor` before UI execution
 2. `run_command` for a quick one-off action (no YAML file needed)
 3. `validate_yaml`
 4. `list_tests`
@@ -100,8 +132,10 @@ python3 ~/.codex/skills/lumi-tester-agent/scripts/lumi_agent.py agent-run path/t
 ```
 
 The helper prefers repo-local `cargo run` and falls back to an installed
-`lumi-tester` binary. `agent-run` and `agent-debug` always include
-`--report --snapshot --events-jsonl` so failures have artifacts. Raw Lumi
+`lumi-tester` binary. For canonical UI flows, `agent-run` and `agent-debug` include
+`--report --snapshot --events-jsonl` so failures have artifacts. Canonical protocol
+flows omit snapshots. Named testcase runs use `--events-jsonl` and their automatic
+`run.json`, without global platform/report/snapshot flags. Raw Lumi
 commands such as `validate`, `list`, `doctor`, and `run` are still available as
 passthrough commands when custom flags are needed. Any command listed in
 `references/cli.csv`, including setup/debug commands such as `system` and
@@ -147,10 +181,13 @@ and exits with the Lumi command exit code.
    hierarchy. Do not guess a selector from a variable name, a screenshot
    alone, or a similar-looking screen elsewhere in the app; wrong guesses cost
    more retries than one inspect pass. See `references/selector-discovery.md`.
-16. Write YAML in canonical `header --- commands` format.
+16. Write child/single flows in canonical `header --- commands` format. For a
+    coordinating testcase root, use the `data/components/runs` authoring guide.
 17. Run validation before any device/browser/desktop execution.
 18. Use `list --json` to discover command indexes.
-19. Run with reports, snapshots, and event JSONL for debug-friendly artifacts.
+19. Canonical UI flows use reports, snapshots and event JSONL. Component testcases
+    use run selection and events with automatic `run.json`; protocol work has no
+    screenshots. See `references/authoring-guide.md` for exact invocations.
 20. On failure, inspect artifacts and rerun the smallest failing command index.
 
 ## Preflight Before Running
@@ -164,8 +201,9 @@ Before any real device/browser/desktop execution, do this checklist:
    skipped subflows, and command indexes.
 4. If the suite depends on login, permissions, seeded data, or `clearState`,
    run the folder/group instead of a leaf file.
-5. Run with `--report --snapshot --events-jsonl --output <dir>` so debug
-   artifacts are available.
+5. Canonical UI runs use `--report --snapshot --events-jsonl --output <dir>` so
+   debug artifacts are available. Component testcases use the selected run and
+   automatic `run.json` with events; protocol runs omit snapshots.
 
 State reset rules:
 
@@ -474,6 +512,12 @@ Debug process:
 Do not count command indexes by hand; use `list --json`.
 
 ## Agent Self-Test Contract
+
+For component testcases, use `agent-check case.yaml --run-name NAME` and add
+`--execute` only when runtime execution was requested. Use `--data` for records.
+Do not apply the global UI artifact/command-index rules below to component runs;
+inspect their invocation/flow evidence instead. Canonical protocol runs similarly
+omit UI doctor/snapshots. The following checklist covers canonical UI suites.
 
 Before reporting a Lumi test as ready, produce evidence from the strongest gate
 that can run in the current environment:

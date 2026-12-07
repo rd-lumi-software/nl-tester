@@ -1,0 +1,6 @@
+platform: protocol
+input: {}
+output:
+  payload: "${input.payload}"
+---
+- delay: {ms: 1}

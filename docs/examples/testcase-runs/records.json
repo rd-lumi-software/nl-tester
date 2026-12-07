@@ -1,0 +1,4 @@
+[
+  {"payload": {"device": "example-01", "enabled": true, "level": 80}},
+  {"payload": {"device": "example-02", "enabled": false, "level": 0}}
+]

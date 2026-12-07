@@ -9,6 +9,7 @@ import importlib.util
 import io
 import json
 import re
+import shlex
 import sys
 import tempfile
 from pathlib import Path, PurePosixPath
@@ -273,6 +274,24 @@ def skill_file_paths() -> list[str]:
             continue
         paths.append(path.relative_to(SKILL_DIR).as_posix())
     return paths
+
+
+def validate_authoring_bundle() -> list[str]:
+    source = SKILL_DIR / "references" / "authoring-guide.md"
+    if not source.exists():
+        return [f"{source}: authoring guide is missing"]
+    errors = []
+    for path in [
+        ROOT / "lumi-tester-mcp/resources/authoring-guide.md",
+        ROOT / "lumi-tester/ai/antigravity-skill/lumi-tester-agent/references/authoring-guide.md",
+        ROOT / ".agents/skills/lumi-tester-agent/references/authoring-guide.md",
+    ]:
+        if not path.exists() or path.read_bytes() != source.read_bytes():
+            errors.append(f"{path}: authoring guide differs; run sync-authoring-guide.py")
+    package = json.loads((ROOT / "lumi-tester-mcp/package.json").read_text(encoding="utf-8"))
+    if "resources/" not in package.get("files", []):
+        errors.append("MCP package must ship resources/authoring-guide.md")
+    return errors
 
 
 def validate_skill_install_file_lists() -> list[str]:
@@ -558,8 +577,10 @@ def validate_helper_script_behavior() -> list[str]:
         not agent_check_run.run
         or agent_check_run.device != "emulator-5554"
         or agent_check_run.summary_json != str(summary_target)
-        or agent_check_run.command_line
-        != f"agent-check tests/generated/login --platform android --device emulator-5554 --run --output ./output/login --summary-json {summary_target} --debug"
+        or shlex.split(agent_check_run.command_line)
+        != ["agent-check", "tests/generated/login", "--platform", "android",
+            "--device", "emulator-5554", "--run", "--output", "./output/login",
+            "--summary-json", str(summary_target), "--debug"]
         or agent_check_run.extra != ["--debug"]
     ):
         errors.append(f"{HELPER_SCRIPT}: agent-check should preserve runtime args")
@@ -1395,7 +1416,7 @@ def validate_cli_help_platform_guidance() -> list[str]:
             errors.append(f"{MAIN_RS}: stale {label} is missing android_auto/desktop coverage")
 
     required_terms = {
-        "Target platform (android, android_auto, ios, web, macos, windows).": "run platform help",
+        "Target platform (android, android_auto, ios, web, macos, windows, protocol).": "run platform help",
         "Target platform to check (android, android_auto, ios, web, macos, windows, all)": "doctor platform help",
     }
     for term, label in required_terms.items():
@@ -2092,6 +2113,7 @@ def main() -> int:
     )
     errors.extend(validate_skill_references())
     errors.extend(validate_skill_install_file_lists())
+    errors.extend(validate_authoring_bundle())
     errors.extend(validate_csv_alias_quality(COMMANDS_CSV, "command"))
     errors.extend(validate_csv_alias_quality(SELECTORS_CSV, "selector"))
     errors.extend(validate_csv_alias_quality(HEADERS_CSV, "field"))

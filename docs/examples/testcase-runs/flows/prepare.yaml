@@ -1,0 +1,9 @@
+platform: protocol
+input: {}
+output:
+  payload: "${local.payload}"
+---
+- runFlow:
+    path: identity.yaml
+    vars: {payload: "${input.payload}"}
+    saveOutput: {payload: payload}

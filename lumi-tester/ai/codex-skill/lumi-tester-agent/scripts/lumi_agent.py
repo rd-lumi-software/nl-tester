@@ -46,7 +46,7 @@ AGENT_COMMANDS = [
     "agent-validate",
 ]
 
-PLATFORMS = ["android", "android_auto", "ios", "web", "macos", "windows"]
+PLATFORMS = ["android", "android_auto", "ios", "web", "macos", "windows", "protocol"]
 
 
 def find_repo_root(start: Path) -> Path | None:
@@ -115,22 +115,23 @@ def parse_agent_run(argv: list[str], *, require_command_index: bool = False) -> 
         description="Run a Lumi test with debug-friendly artifacts enabled"
     )
     parser.add_argument("path", help="YAML file or test directory")
-    parser.add_argument("--platform", required=True, choices=PLATFORMS)
+    parser.add_argument("--platform", choices=PLATFORMS)
+    parser.add_argument("--run", dest="run_name", help="Named component testcase run")
     parser.add_argument("--device", help="Android serial, iOS UDID, or browser/device target")
     parser.add_argument("--output", default="./output/lumi-agent")
     parser.add_argument("--command-index", type=int, required=require_command_index)
     parsed, unknown = parser.parse_known_args(argv)
-
-    extra = [
-        parsed.path,
-        "--platform",
-        parsed.platform,
-        "--report",
-        "--snapshot",
-        "--events-jsonl",
-        "--output",
-        parsed.output,
-    ]
+    if parsed.run_name is not None:
+        if parsed.platform or parsed.device or parsed.command_index is not None:
+            parser.error("testcase runs declare UI targets in child flows and do not support --command-index")
+        extra = [parsed.path, "--run", parsed.run_name]
+    else:
+        if not parsed.platform:
+            parser.error("supply --platform for a canonical flow or --run NAME for a testcase")
+        extra = [parsed.path, "--platform", parsed.platform, "--report"]
+        if parsed.platform != "protocol":
+            extra.append("--snapshot")
+    extra.extend(["--events-jsonl", "--output", parsed.output])
     if parsed.device:
         extra.extend(["--device", parsed.device])
     if parsed.command_index is not None:
@@ -142,13 +143,20 @@ def parse_agent_run(argv: list[str], *, require_command_index: bool = False) -> 
 def parse_agent_path_json(argv: list[str], command: str) -> list[str]:
     parser = argparse.ArgumentParser(description=f"Run Lumi {command} with JSON output")
     parser.add_argument("path", help="YAML file or test directory")
+    parser.add_argument("--run", dest="run_name")
+    parser.add_argument("--data")
     parsed = parser.parse_args(argv)
-    return [parsed.path, "--json"]
+    extra = [parsed.path, "--json"]
+    if parsed.run_name is not None:
+        extra.extend(["--run", parsed.run_name])
+    if parsed.data:
+        extra.extend(["--data", parsed.data])
+    return extra
 
 
 def parse_agent_doctor(argv: list[str]) -> list[str]:
     parser = argparse.ArgumentParser(description="Run Lumi doctor with JSON output")
-    parser.add_argument("--platform", required=True, choices=PLATFORMS)
+    parser.add_argument("--platform", required=True, choices=[p for p in PLATFORMS if p != "protocol"])
     parsed = parser.parse_args(argv)
     return ["--platform", parsed.platform, "--json"]
 
@@ -160,6 +168,8 @@ def parse_agent_check(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("path", help="YAML file or test directory")
     parser.add_argument("--platform", choices=PLATFORMS)
     parser.add_argument("--device", help="Android serial, iOS UDID, or browser/device target")
+    parser.add_argument("--run-name", help="Select a component testcase run")
+    parser.add_argument("--data", help="CSV/JSON data records")
     parser.add_argument("--output", default="./output/lumi-agent")
     parser.add_argument(
         "--summary-json",
@@ -167,14 +177,17 @@ def parse_agent_check(argv: list[str]) -> argparse.Namespace:
     )
     parser.add_argument(
         "--run",
+        "--execute",
         action="store_true",
         help="Run the test after validate/list and doctor pass",
     )
     parsed, unknown = parser.parse_known_args(argv)
     parsed.extra = unknown
     parsed.command_line = shlex.join(["agent-check", *argv])
-    if parsed.run and not parsed.platform:
-        parser.error("--run requires --platform")
+    if parsed.run_name is not None and (parsed.platform or parsed.device):
+        parser.error("testcase targets must be declared in child flows, not global --platform/--device")
+    if parsed.run and not (parsed.platform or parsed.run_name is not None):
+        parser.error("--execute/--run requires --platform or --run-name")
     return parsed
 
 
@@ -196,6 +209,8 @@ def write_agent_check_summary(
         "platform": parsed.platform,
         "device": parsed.device,
         "runRequested": parsed.run,
+        "runName": parsed.run_name,
+        "data": parsed.data,
         "runtimeStatus": runtime_status,
         "output": parsed.output if parsed.run else None,
         "commandLine": parsed.command_line,
@@ -213,7 +228,12 @@ def run_agent_check(argv: list[str]) -> int:
     steps: list[dict[str, object]] = []
 
     print("== lumi agent-check: validate --json ==", file=sys.stderr)
-    validate_extra = [parsed.path, "--json"]
+    inspect_options = []
+    if parsed.run_name is not None:
+        inspect_options.extend(["--run", parsed.run_name])
+        if parsed.data:
+            inspect_options.extend(["--data", parsed.data])
+    validate_extra = [parsed.path, "--json", *inspect_options]
     code = run_lumi("validate", validate_extra)
     steps.append(
         {
@@ -230,7 +250,7 @@ def run_agent_check(argv: list[str]) -> int:
     print("== lumi agent-check: validate PASSED ==", file=sys.stderr)
 
     print("== lumi agent-check: list --json ==", file=sys.stderr)
-    list_extra = [parsed.path, "--json"]
+    list_extra = [parsed.path, "--json", *inspect_options]
     code = run_lumi("list", list_extra)
     steps.append(
         {
@@ -246,7 +266,7 @@ def run_agent_check(argv: list[str]) -> int:
         return code
     print("== lumi agent-check: list PASSED ==", file=sys.stderr)
 
-    if parsed.platform:
+    if parsed.platform and parsed.platform != "protocol":
         print("== lumi agent-check: doctor --json ==", file=sys.stderr)
         doctor_extra = ["--platform", parsed.platform, "--json"]
         code = run_lumi("doctor", doctor_extra)
@@ -269,11 +289,11 @@ def run_agent_check(argv: list[str]) -> int:
         run_extra = parse_agent_run(
             [
                 parsed.path,
-                "--platform",
-                parsed.platform,
+                *(["--run", parsed.run_name] if parsed.run_name is not None else ["--platform", parsed.platform]),
                 "--output",
                 parsed.output,
                 *(["--device", parsed.device] if parsed.device else []),
+                *(["--data", parsed.data] if parsed.data else []),
                 *parsed.extra,
             ]
         )
